@@ -1,0 +1,23 @@
+# build outputs
+build/
+build-*/
+out/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/tests/bin/
+*.pyc
+__pycache__/
+*.o
+*.elf
+*.map
+# firmware images, flash backups, disc images
+backup/
+backups/
+*.bin
+*.bak
+*.iso
+*.cue
+# logs
+*.log
+logs/

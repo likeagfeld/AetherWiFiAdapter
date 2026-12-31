@@ -1,0 +1,6 @@
+config AW_SELF
+    bool "s"
+    default y
+config AW_SELF_URL
+    string "u"
+    default "https://10.0.2.2/channel.txt"

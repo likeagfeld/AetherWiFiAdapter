@@ -29,3 +29,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none --init -v "$PWD:/src:ro" python:3.12 bash /src/fit/host/in.sh ${{ matrix.part }}
+  emu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [names, up, self, offer a, offer b, offer c]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm --network none --init -v "$PWD:/src:ro" "$IDF" bash /src/fit/emu/in.sh ${{ matrix.part }}

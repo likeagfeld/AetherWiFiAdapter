@@ -302,9 +302,9 @@ int main(void)
     OK(aw_shell_status(&SH, NULL, NULL, js, 40) == 0);
     {
         aw_wire_t w; aw_frame_t f;
-        aw_wire_init(&w); aw_frame_init(&f); w.starts = 7; w.empty = 2; w.marks = 1; f.frames = 4; f.bad = 3;
+        aw_wire_init(&w); aw_frame_init(&f); w.starts = 7; w.empty = 2; w.marks = 1; f.frames = 4; f.bad = 3; f.not_got = 5; f.asked = 9;
         n = aw_shell_status(&SH, &w, &f, js, sizeof js);
-        OK(n > 0 && strstr(js, "\"opens\":7,\"empty\":2,\"wrong_mark\":1,\"frames\":4,\"bad\":3") != NULL);
+        OK(n > 0 && strstr(js, "\"opens\":7,\"empty\":2,\"wrong_mark\":1,\"frames\":4,\"bad\":3,\"not_got\":[5,9]}") != NULL);
     }
     {   /* the settings page's "Saturn": how long ago the last good frame was */
         aw_frame_t f;

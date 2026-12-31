@@ -182,7 +182,7 @@ int aw_shell_status(const aw_shell_t *sh, const aw_wire_t *w, const aw_frame_t *
                      "\"modem\":{\"q_down\":%d,\"q_up\":%d,\"down_high\":%lu,\"up_high\":%lu,\"down_lost\":%lu,\"up_lost\":%lu,"
                      "\"door_refused\":%lu,\"dials\":%lu,\"connects\":%lu,\"no_carriers\":%lu,\"slot\":%d,\"door\":%d,\"game\":%d,"
                      "\"helpers\":%lu,\"calls\":%lu,\"refused\":%lu,\"overrun\":%lu,\"call_overrun\":%lu,\"call_end\":%d,"
-                     "\"opens\":%lu,\"empty\":%lu,\"wrong_mark\":%lu,\"frames\":%lu,\"bad\":%lu}",
+                     "\"opens\":%lu,\"empty\":%lu,\"wrong_mark\":%lu,\"frames\":%lu,\"bad\":%lu,\"not_got\":[%lu,%lu]}",
                      AW_MODEM_QUEUE_DOWN, AW_MODEM_QUEUE_UP, (unsigned long)m->to_console.high, (unsigned long)m->to_net.high,
                      (unsigned long)m->to_console_dropped, (unsigned long)m->to_net_dropped, (unsigned long)sh->door.refused,
                      (unsigned long)m->dials, (unsigned long)m->connects, (unsigned long)m->no_carriers, (int)sh->side.have,
@@ -190,7 +190,8 @@ int aw_shell_status(const aw_shell_t *sh, const aw_wire_t *w, const aw_frame_t *
                      (unsigned long)sh->side.made[AW_SIDE_CALL], (unsigned long)sh->side.refused, (unsigned long)sh->side.overrun,
                      (unsigned long)sh->side.call_overrun, sh->call != NULL ? (int)sh->call->end : -1,
                      (unsigned long)(w ? w->starts : 0), (unsigned long)(w ? w->empty : 0), (unsigned long)(w ? w->marks : 0),
-                     (unsigned long)(f ? f->frames : 0), (unsigned long)(f ? f->bad : 0));
+                     (unsigned long)(f ? f->frames : 0), (unsigned long)(f ? f->bad : 0),
+                     (unsigned long)(f ? f->not_got : 0), (unsigned long)(f ? f->asked : 0));
 
     if (n <= 0 || (size_t)n >= cap) {
         if (cap) {

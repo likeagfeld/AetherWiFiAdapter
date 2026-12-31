@@ -134,6 +134,7 @@ typedef struct {
     uint32_t fig_ms, fig_told;
     uint16_t fig_at;                            /* the partner's round trips taken so far */
     uint8_t fig_on;
+    uint32_t disc[3], disc_fig[3];              /* what our console's disc said of itself: its match's number, its checksum, its build's (0: it said none); the last game's */
     p2_ls_waits_t waits;                        /* our console's waits in the last game or the one that runs */
     uint32_t save_none;                         /* no memory for a save, or for the place of one */
     uint32_t saves_taken, saves_given;
@@ -197,6 +198,9 @@ size_t aw_help_name_clean(const char *in, size_t n, char out[P2_NAME_MAX + 1]);
 /* A name from the settings page (any task). 0 taken: stored at the next turn on which no call is up, used from
  * the next dial of the helper's number. -1: not a name. Never fails for a call: it waits. */
 int aw_help_name_ask(aw_help_t *h, const char *text, size_t n);
+/* The disc a game is played with: kept as the game begins, and its line for the log. */
+void aw_help_disc_game(aw_help_t *h);
+void aw_help_disc_line(const aw_help_t *h, char *out, size_t cap);
 /* The name the next made helper gets (zero-ended): the one waiting, the stored one, or cfg.name. */
 void aw_help_name_get(aw_help_t *h, char out[P2_NAME_MAX + 1]);
 /* What a made helper holds, in bytes (for the status page and the RAM plan). */

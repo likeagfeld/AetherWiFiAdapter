@@ -10,6 +10,11 @@ M = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 AEL = os.environ["AEL"]
 INC = ["-I" + AEL + "/../p2", "-I" + AEL, "-I" + M + "/../firmware/components/aw_core/include", "-I" + M + "/../saturnet/aether/fw"]
 FAULTS = [
+    # which disc our console said it is
+    ("    disc_said(h);\n", "", ""),
+    ("    if (v->disc_game == h->disc[0] && v->disc.files == h->disc[1] && v->disc.whole == h->disc[2]) {", "    if (0) {", ""),
+    ("    if (v->disc_game == h->disc[0] && v->disc.files == h->disc[1] && v->disc.whole == h->disc[2]) {", "    if (v->disc_game == h->disc[0]) {", ""),
+    ("{ memcpy(h->disc_fig, h->disc, sizeof(h->disc_fig)); }", "{ (void)h; }", ""),
     # the block, taken only for a game
     ("    if (aw_help_tls_active(h)) {        /* its memory comes back", "    if (0) {        /* its memory comes back", "k"),
     ("        ls_rule(h, 1);                  /* and no new one starts meanwhile */\n", "", "k"),

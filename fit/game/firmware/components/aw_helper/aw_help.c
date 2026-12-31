@@ -341,6 +341,29 @@ static void waits_said(aw_help_t *h)
              (unsigned long)w->shut_most_us, (unsigned long)w->shut_sum_us, (unsigned long)w->joined, (unsigned long)h->word_over[0], (unsigned long)h->word_over[1], (unsigned long)h->word_most);
     say(h, line);
 }
+/* Which disc our console plays, as that disc says it itself: told when it changes. The same two numbers go to the other helpers (p2_vers_send_disc). */
+static void disc_said(aw_help_t *h)
+{
+    const p2_vers_t *v = &h->core->rooms.vers;
+    char line[112];
+
+    if (v->disc_game == h->disc[0] && v->disc.files == h->disc[1] && v->disc.whole == h->disc[2]) {
+        return;
+    }
+    h->disc[0] = v->disc_game;
+    h->disc[1] = v->disc.files;
+    h->disc[2] = v->disc.whole;
+    if (h->disc[0]) {                       /* a new call's helper knows of none yet */
+        snprintf(line, sizeof(line), "the Saturn signed on: match %08lX, disc %08lX, build %08lX", (unsigned long)h->disc[0], (unsigned long)h->disc[1], (unsigned long)h->disc[2]);
+        say(h, line);
+    }
+}
+/* The game that begins is played with that disc; its record keeps it until the next game. */
+void aw_help_disc_game(aw_help_t *h) { memcpy(h->disc_fig, h->disc, sizeof(h->disc_fig)); }
+void aw_help_disc_line(const aw_help_t *h, char *out, size_t cap)
+{
+    snprintf(out, cap, "disc of game %lu: match %08lX, disc %08lX, build %08lX", (unsigned long)h->fig.game, (unsigned long)h->disc_fig[0], (unsigned long)h->disc_fig[1], (unsigned long)h->disc_fig[2]);
+}
 /* The figures of a game (aw_fig.h): what runs is asked a few times a second, and each new round trip to the partner's helper once. */
 static void figs(aw_help_t *h, uint32_t ms)
 {
@@ -352,6 +375,7 @@ static void figs(aw_help_t *h, uint32_t ms)
 
     if (on && !h->fig_on) {
         aw_fig_new(&h->fig);
+        aw_help_disc_game(h);
         h->fig_at = P2_LS_RTT_ALL;
         while (p2_core_ls_rtt(c, other, &h->fig_at, &rtt)) {    /* those of the lobby are not this game's */
         }
@@ -383,6 +407,8 @@ static void figs_said(aw_help_t *h)
 
     if (h->fig.game != h->fig_told && aw_fig_line(&h->fig, line, sizeof(line))) {
         h->fig_told = h->fig.game;
+        say(h, line);
+        aw_help_disc_line(h, line, sizeof(line));
         say(h, line);
     }
 }
@@ -982,6 +1008,7 @@ void aw_help_step(aw_help_t *h, uint64_t now_us)
     }
     ls_room(h);
     h->plays = (h->core->ls.on && h->core->ls.active) || h->core->relay_mode;
+    disc_said(h);
     figs(h, (uint32_t)(h->now_us / 1000u));
     game = h->plays || h->ls_rule;
     if (game != h->game) {

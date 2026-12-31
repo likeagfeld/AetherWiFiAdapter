@@ -41,6 +41,9 @@ typedef struct {
     uint8_t kind;                        /* 1: this frame came with AW_FRAME_MARK2 */
     uint8_t down2[3];                    /* what then goes down instead: the header check and the check word */
     uint32_t frames, bad, last_good_ms;
+    uint32_t asked, not_got;             /* of a console with AW_FRAME_MARK2: whole frames that took bytes down and whose receipt stood in the whole frame
+                                          * right after; those that had not arrived: a wrong bit on the way down, which only the console sees (or no room there) */
+    uint8_t told, was_told;              /* this frame took bytes down: 1 and its turn bit; the one before */
     uint32_t reports;                    /* the disc's own 16-byte reports taken (not command bytes) */
     uint8_t report[AW_FRAME_MAX];        /* the last one */
 } aw_frame_t;

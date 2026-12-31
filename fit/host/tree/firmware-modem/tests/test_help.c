@@ -261,6 +261,7 @@ static void dgram_in(uint32_t ip, uint16_t port, const char *d)
     inq[in_n].ip = ip; inq[in_n].port = port; inq[in_n].n = (int)strlen(d); memcpy(inq[in_n].d, d, strlen(d)); in_n++;
 }
 /* the disc's HELLO frame, as a console sends it; said again it keeps the console present */
+static uint32_t hello_game, hello_disc, hello_build;
 static void hello(void)
 {
     ael_hello_t hl;
@@ -269,6 +270,7 @@ static void hello(void)
 
     memset(&hl, 0, sizeof hl);
     hl.ver = AEL_HELPER_VERSION; hl.title_len = 4; memcpy(hl.title, "TEST", 4);
+    hl.game = hello_game; hl.disc = hello_disc; hl.build = hello_build; hl.has_disc = hello_disc != 0;
     n = ael_hello_build(&hl, body, sizeof body);
     k = ael_enc_frame(AEL_T_HELLO, 0, body, n, fr, sizeof fr);
     for (size_t i = 0; i < k; i++) aw_modem_rx(&M, now, fr[i]);
@@ -873,6 +875,24 @@ static uint32_t cn = 0x01020300u;
      * a call), the call keeps its name; written when the call is over, and the next call has it */
     OK(aw_help_name_ask(&H, "bad,name", 8) == -1 && aw_help_name_ask(&H, "", 0) == -1);
     OK(aw_help_name_ask(&H, " rudi ", 6) == 0);
+    /* a game's disc says which it is: told once, not again with every HELLO; the menu's HELLO (no game) says nothing of a disc; another build is told */
+    { const char *p;
+      hello(); wait_ms(20);
+      OK(!strstr(logged, "signed on") && !H.disc[0]);
+      hello_game = 0x35D0E4A3u; hello_disc = 0x0A1B2C3Du; hello_build = 0x4E5F6071u;
+      logged[0] = 0; present_s(3);
+      p = strstr(logged, "the Saturn signed on: match 35D0E4A3, disc 0A1B2C3D, build 4E5F6071\n");
+      OK(p);
+      OK(!p || !strstr(p + 20, "signed on"));            /* once */
+      OK(!H.disc_fig[0]);                                                    /* no game ran */
+      /* its game runs: they are the game's, and stay when the menu is back or another disc has signed on */
+      aw_help_disc_game(&H);
+      OK(H.disc_fig[0] == 0x35D0E4A3u && H.disc_fig[1] == 0x0A1B2C3Du && H.disc_fig[2] == 0x4E5F6071u);
+      { char l[112]; aw_help_disc_line(&H, l, sizeof l); OK(!strcmp(l, "disc of game 0: match 35D0E4A3, disc 0A1B2C3D, build 4E5F6071")); }
+      hello_disc = 0x92A3B4C5u; hello_build = 0xD6E7F809u; logged[0] = 0; present_s(2);
+      OK(strstr(logged, "signed on: match 35D0E4A3, disc 92A3B4C5, build D6E7F809\n") && H.disc_fig[1] == 0x0A1B2C3Du);
+      hello_game = hello_disc = hello_build = 0; logged[0] = 0; present_s(1);
+      OK(!strstr(logged, "signed on")); }
     hello();
     present_s(2);
     OK(name_sets == 0 && H.name_wait == 1 && !memcmp(H.core->lobby.name, "TESTER", 6));

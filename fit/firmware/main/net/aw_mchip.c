@@ -630,7 +630,7 @@ void aw_mchip_tick(void)
 {
 #if CONFIG_AW_MODEM_HELPER
     static uint8_t held;
-    static uint32_t secs;
+    static uint32_t secs, asked0, not_got0;
     char t[AW_WIRE_CUTS_TEXT];
 
     if (help.ls_lent != 0) {
@@ -640,6 +640,8 @@ void aw_mchip_tick(void)
             held = 1;
             secs = 0;
             lengths_new = 1;
+            asked0 = aw_mchip_frame.asked;
+            not_got0 = aw_mchip_frame.not_got;
             games_seen++;
             game_free = fr;
             game_big = big;
@@ -652,7 +654,8 @@ void aw_mchip_tick(void)
     } else if (held) {
         held = 0;                       /* and when its block is back */
         if (aw_wire_cuts(t, sizeof(t), &lengths, per_ms / 1000u)) {
-            ESP_LOGI(TAG, "frames of game %lu: given up %lu%s", (unsigned long)games_seen, (unsigned long)lengths.cuts, t);
+            ESP_LOGI(TAG, "frames of game %lu: given up %lu, bytes not got %lu of %lu%s", (unsigned long)games_seen, (unsigned long)lengths.cuts,
+                     (unsigned long)(aw_mchip_frame.not_got - not_got0), (unsigned long)(aw_mchip_frame.asked - asked0), t);
         }
     } else {
         return;
@@ -1007,6 +1010,10 @@ esp_err_t aw_mchip_get(httpd_req_t *req)
             if (k == 0) {
                 k = snprintf(t, sizeof(t), "null");
             }
+            if (httpd_resp_send_chunk(req, t, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
+                return ESP_FAIL;
+            }
+            snprintf(t, sizeof(t), ",\"disc\":[\"%08lX\",\"%08lX\",\"%08lX\"]", (unsigned long)help.disc_fig[0], (unsigned long)help.disc_fig[1], (unsigned long)help.disc_fig[2]);
             if (httpd_resp_send_chunk(req, t, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
                 return ESP_FAIL;
             }

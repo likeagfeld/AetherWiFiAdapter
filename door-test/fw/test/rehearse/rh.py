@@ -117,6 +117,10 @@ if "real" in STEPS:
     c = Ad(img=I("chooser-real.bin")); c.ble(d); r, l = c.power(real=True, more=3); ok(r == "REAL DOOR", f"real Door: {r}", l); print("      ", re.sub(r"\s+", " ", l[l.find("aether-wifi-adapter-door"):])[-300:]); k = kinds(c, 5); print("       and then", k); ok("HOME" in k and k[-1] == "HOME", f"the Door crashes: home {k}")
     step("the real full firmware through the test Door"); real = I("full-rh.bin"); c = Ad(); c.ble(); L = Live(c); L.up(); S.update(list=sign(real), image=real, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}")
     L.says(r"Project name: +aether-wifi-adapter-one", 90); time.sleep(5); L.off(); c.same("real full"); ok(c.f[FULL:FULL + len(real)] == real, "the full firmware is byte for byte the file"); print("      ", re.sub(r"\s+", " ", L.log[L.log.find("aether-wifi-adapter-one"):])[:200]); k = kinds(c, 6); print("       and then", k); ok("HOME" in k, f"the full firmware crashes: home {k}")
+if "window" in STEPS:
+    step("the Card Manager's own calls, with the rehearsal's full firmware"); real = open(R + "full-rh.bin", "rb").read(); c = Ad(); c.ble(); L = Live(c); L.up()
+    r = L.give(sign(real, project="aether-wifi-adapter"), real); ok(r and not r.startswith("no answer"), f"the other set's firmware is refused with a reason: {r}"); print("     the other set's:", r)
+    r = L.give(sign(real), real, lost=(3, 9)); ok(r is None, f"window: {r}", L.log); L.says(r"Project name: +aether-wifi-adapter-one", 90); time.sleep(3); L.off(); c.same("window"); ok(c.f[FULL:FULL + len(real)] == real, "window: byte for byte the file")
 GROUPS = [x.split(":") for x in STEPS if x.startswith("cuts")]        # cuts, or cuts:GROUP:FIRST-LAST write, so that no run is too long
 if GROUPS:
     step("a power cut at every write of the chooser")

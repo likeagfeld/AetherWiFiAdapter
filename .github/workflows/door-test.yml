@@ -126,10 +126,18 @@ jobs:
       - name: Test
         run: bash door-test/run.sh test ${{ matrix.test }}
   real:
-    name: "rh real"
+    name: "${{ matrix.test }}"
     needs: [build, home, full]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - "rh real"
+          - "rh window"
+          - "door v1.8.3 window"
+          - "door v25.04 window"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -151,8 +159,12 @@ jobs:
         run: bash door-test/run.sh get
       - name: Get ESP-IDF
         run: docker pull -q "$(cat door-test/idf.txt)"
+      - name: Do the files belong together
+        run: |
+          python3 -I door-test/fw/test/which.py user ~/door/out/rh/door-real.bin ~/door/full/full-rh.bin
+          python3 -I door-test/fw/test/which.py friend ~/door/out/thedoor-only1.bin ~/door/full/full-one.bin
       - name: Test
-        run: bash door-test/run.sh test rh real
+        run: bash door-test/run.sh test ${{ matrix.test }}
   two:
     name: "two (one firmware file for both layouts)"
     runs-on: ubuntu-24.04
@@ -225,6 +237,7 @@ jobs:
           - "over v1.8.2 v25.04"
           - "over v1.7.3 v1.8.3"
           - "oldbr v1.8.3,v25.04"
+          - "rev v1.8.3 v25.04"
           - "oldbr v1.8.2,v25.04 v1.7.3,v25.04"
           - "oldbr v1.6.3,v25.04 v25.04,v25.10-beta"
           - "oldbr v1.8.2,v1.8.3 v1.7.3,v1.8.3"

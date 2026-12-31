@@ -62,6 +62,24 @@ class Live:
     def fetch(self, secs=150):
         r = self.ask("/api/fetch", b""); ok(r and r["ok"], f"fetch begins: {r}")
         return self.until(lambda: (lambda j: j if j and not j["busy"] else None)(self.ask("/api/state", t=5)), secs, "the fetch ends") or {}
+    def torn(self, path, part):
+        """a piece that breaks off in the middle: no answer"""
+        s = socket.create_connection(("127.0.0.1", 8080), 10); s.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Aether: 1\r\nContent-Length: {len(part)}\r\n\r\n".encode() + part[:len(part) // 3]); time.sleep(1); s.close()
+    def give(self, signed, image, lost=()):
+        """the Card Manager's own order of calls and its waits (AdapterNet.Give, then Tell "keep"): None, or what it would show the user"""
+        a = self.ask("/api/signed", signed, t=10); t = time.time()
+        if not a or not a["ok"]: return a["msg"] if a else "no answer to signed"
+        have = stuck = n = 0
+        while stuck < 10:
+            part = image[have:have + 32768]; path = f"/api/image?off={have}"; n += 1; a = self.torn(path, part) if n in lost else self.ask(path, part, t=60)
+            if not a: stuck += 1; time.sleep(0.5); continue
+            if not a["ok"]: return a["msg"]
+            if a["msg"] == "done": break
+            if not 0 <= a["have"] < len(image): return f"have {a['have']}"
+            stuck = 0 if a["have"] > have else stuck + 1; have = a["have"]
+        else: return "no answer"
+        j = self.ask("/api/state", t=5); ok(j and j["full"] == image[48:80].split(b"\0")[0].decode(), f"window: the version is in the state: {j}"); t2 = time.time(); a = self.ask("/api/keep", b"", t=30)
+        print(f"     window: {n} pieces in {t2 - t:.1f} s, the answer to keep took {time.time() - t2:.1f} s"); return None if a and a["ok"] else a["msg"] if a else "no answer to keep"
 def who(q=b"AETHER?1"):
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(3); u.sendto(q, ("127.0.0.1", 8793))
     try: return u.recv(64)
@@ -131,6 +149,16 @@ if "load" in PARTS:
     ok(r and r["msg"] == "done", f"whole: {r}"); j = L.ask("/api/state"); ok(j and j["full"], f"by hand: {j}"); L.off(); ok(c.f[FULL:FULL + len(one)] == one, "by hand: byte for byte")
     step("back by the page"); L = Live(c); time.sleep(0); L.says("##DONE FULL"); L.off(); do(c, ASK, "FULL", "ask for back"); L = Live(c); L.up(); r = L.ask("/api/back", b""); ok(r and r["ok"], f"back: {r}"); L.says(BR); L.off(); whole(L, "back by the page")
     ok(set(c.f[0x308000:COUNT]) == {255}, "our settings are gone"); c.untouched("back"); seq(c, "back stays", ["BLUERETRO"] * 2)
+if "window" in PARTS:
+    step("the Card Manager's own calls, with the full firmware that is handed out"); real = open("/o/rh/full-one.bin", "rb").read(); c = Chip(V, full=False); c.orders(); L = Live(c); L.up()
+    r = L.give(sign(real, project="aether-wifi-adapter-one"), real); ok(r and r.startswith("no answer") is False, f"the other set's firmware is refused with a reason: {r}"); print("     the other set's:", r)
+    r = L.give(sign(real), real, lost=(3, 9)); ok(r is None, f"window: {r}", L.log); L.says(r"Project name: +aether-wifi-adapter[\r\n\x1b]", 90); time.sleep(3); L.off(); ok(c.f[FULL:FULL + len(real)] == real, "window: byte for byte the file"); c.untouched("window")
+    for i in range(6):                                  # no radio in the emulated chip: it crashes there, and after three such starts the Door is back
+        L = Live(c); e = time.time() + 40
+        while time.time() < e and "##DOOR UP" not in L.log: time.sleep(0.3)
+        up = "##DOOR UP" in L.log; j = L.up() if up else {}; L.off()
+        if up: break
+    print("     power-on", i + 1, "after it: the Door", j); ok(up and j.get("start") == 5, f"the Door after failed starts: {j}", L.log); c.untouched("window, after failed starts")
 if "button" in PARTS:
     step("back by the button"); c = Chip(V, full=False); c.update(); c.install(); c.orders(); L = Live(c); L.up(); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep again: {r}"); L.says("##DONE FULL"); L.off(); do(c, ASK, "FULL", "ask for the button")
     for o, name in ((10, "a button that is stuck"), (11, "a button held since the start")):

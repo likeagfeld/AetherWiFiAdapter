@@ -23,7 +23,7 @@ doorbuild) mkdir -p $W/fw $W/d $W/keys; cp -r /t/components /t/door $W/fw/; cd $
   for w in real test; do cp sdkconfig.defaults $W/d/$w.defaults; x=""; [ $w = test ] && { echo CONFIG_ETH_USE_OPENETH=y >> $W/d/$w.defaults; x="-DDG_TEST=1 -DDOOR_TEST=$W/keys/h"; }
     idf.py -B $W/d/$w -DAEDOOR_WHO=DOOR $x -DSDKCONFIG=$W/d/$w.cfg -DSDKCONFIG_DEFAULTS=$W/d/$w.defaults build > /o/door-$w.log 2>&1 || { grep -B2 -A14 "error\|undefined\|CMake Error\|overflow" /o/door-$w.log | head -80; exit 1; }
     grep -A4 "warning:" /o/door-$w.log | head -30; cp $W/d/$w/aether-wifi-adapter-door.bin /o/thedoor-$w.bin; cp $W/d/$w/aether-wifi-adapter-door.map /o/thedoor-$w.map; cp $W/d/$w/aether-wifi-adapter-door.elf /o/thedoor-$w.elf; done
-  ls -l /o/thedoor-*.bin; python3 /t/test/closure.py /o/thedoor-real.elf;;
+  python3 -I /t/test/one_rev.py /o/thedoor-real.bin /o/thedoor-only1.bin || exit 1; ls -l /o/thedoor-*.bin; python3 /t/test/closure.py /o/thedoor-real.elf;;
 rbuild) mkdir -p $W/fw $W/r $W/r/h /o/rh; cp -r /t/components /t/testapp /t/door /t/rehearse $W/fw/       # the rehearsal's addresses: Door (real, test) and the stand-in for the full firmware
   python3 -I -c '
 import sys
@@ -35,14 +35,18 @@ open(sys.argv[1], "w").write("static const struct { char v[12]; unsigned char sh
 twobuild) mkdir -p $W/fw $W/t /o/two; cp -r /t/components /t/testone $W/fw/; cd $W/fw/testone      # stands in for the full firmware: one file for both layouts
   idf.py -B $W/t -DSDKCONFIG=$W/t.cfg build > /o/two.log 2>&1 || { grep -B2 -A14 "error\|undefined\|CMake Error" /o/two.log | head -70; exit 1; }; grep -A4 "warning:" /o/two.log | head -20
   cp $W/t/aether-wifi-adapter.bin /o/two/one.bin; cp $W/t/aether-wifi-adapter.elf /o/two/one.elf; cp $W/t/bootloader/bootloader.bin $W/t/partition_table/partition-table.bin /o/two/; ls -l /o/two;;
+rev) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o python3 -u /t/test/qemu/rev.py "$@";;
 two) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o KEYS=$W/keys python3 -u /t/test/one/two.py;;
 one) cd /tmp; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/rehearse/one.py;;
 full) for w in ${1:-rh one}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /t/components /t/rehearse $W/fw/; cp -r /src/fit/firmware/. $D/; mkdir -p $D/managed_components; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D      # the full firmware from its public source, with the component
-    python3 /src/fit/image/mkcfg.py /src/saturnet/upstream/saturnet_071/red.h main/net/aw_mchip_cfg.h; cp /src/door-test/home020/firmware/main/net/aw_self_keys.h main/net/
+    python3 /src/fit/image/mkcfg.py /src/saturnet/upstream/saturnet_071/red.h main/net/aw_mchip_cfg.h; cp /src/door-test/home020/firmware/main/net/aw_self_keys.h main/net/; echo 0.1.2 > version.txt
     x=""; [ $w = rh ] && x="rehearse $W/fw/rehearse/rh_app"; python3 /t/test/one/full.py $D $W/fw/components $x || exit 1
     idf.py -B build -D SDKCONFIG=build/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > cfg.log 2>&1 || { tail -30 cfg.log; exit 1; }
     ninja -C build -j4 app > ninja.log 2>&1 || { grep -B2 -A12 "error\|undefined" ninja.log | head -50; exit 1; }; grep -A4 "aedoor.*warning:\|main/.*warning:" ninja.log | head -20
-    cp build/aether-wifi-adapter*.bin /o/rh/full-$w.bin; cp build/aether-wifi-adapter*.elf /o/rh/full-$w.elf; ls -l /o/rh/full-$w.bin; idf.py -B build size 2>/dev/null | sed -n '/Memory Type/,$p'; done;;
+    cp build/aether-wifi-adapter*.bin /o/rh/full-$w.bin; cp build/aether-wifi-adapter*.elf /o/rh/full-$w.elf; ls -l /o/rh/full-$w.bin
+    # the calls the component has to get do get there
+    xtensa-esp32-elf-objdump -d /o/rh/full-$w.elf > /tmp/full.dis; for f in aw_ota_confirm nvs_flash_init nvs_flash_erase httpd_start; do n=$(grep -c "call[x0-9]*.*<__wrap_$f>" /tmp/full.dis); m=$(grep "call[x0-9]*.*<$f>" /tmp/full.dis | wc -l); echo "$f: $n calls to the component, $m past it"; [ $n -gt 0 ] || exit 1; done
+    idf.py -B build size 2>/dev/null | sed -n '/Memory Type/,$p'; done;;
 home) D=/work/meas; mkdir -p $D/managed_components /o/rh; cp -r /src/door-test/home020/firmware/. $D/; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D       # 0.2.0 as released: the same folder and the same build times as then, so that the bytes can be the same
     idf.py -B build -D SDKCONFIG=build/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > cfg.log 2>&1 || { tail -30 cfg.log; exit 1; }
     SOURCE_DATE_EPOCH=1798358036 ninja -C build -j4 bootloader > ninja0.log 2>&1 && SOURCE_DATE_EPOCH=1798689507 ninja -C build -j4 all > ninja.log 2>&1 || { tail -40 ninja0.log ninja.log; exit 1; }

@@ -19,16 +19,11 @@
 #include "nvs_flash.h"
 #include "dg_ops.h"
 
-enum { NO_CONFIRM = 1, UPDATE = 2, SCAN = 4, ERASE = 8, NET = 16, BUTTON = 32, BAD_TABLE = 64, BLIND = 128, ONLINE = 256, PASSWORD = 512 };
-static uint32_t todo;
+#include "todo.h"
+unsigned long todo;
 extern int dg_here;
 
-/* what the full firmware has and the component asks for */
-void aw_ota_confirm(void) { printf("##OWN CONFIRM %d\n", esp_ota_mark_app_valid_cancel_rollback()); }
-int aw_upload_hold(void) { return !!(todo & ONLINE); }
-bool aw_store_get_admin(uint8_t blob[48]) { memset(blob, 0, 48); return !!(todo & PASSWORD); }
-int aw_portal_auth_ok(const char *header, const uint8_t blob[48]) { (void)blob; return !strcmp(header, "Basic right"); }
-bool aw_wifi_peer_is_local(uint32_t peer) { return peer != 0; }
+void aw_ota_confirm(void);          /* firmware.c: a file of its own, as in the full firmware, else the component would not get the call */
 /* the table can't be read, or is a stranger's */
 int __real_dg_layout(const dg_ops *f);
 int __wrap_dg_layout(const dg_ops *f) { return todo & BAD_TABLE ? 0 : __real_dg_layout(f); }

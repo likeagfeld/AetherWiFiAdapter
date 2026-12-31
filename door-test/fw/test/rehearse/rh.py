@@ -20,6 +20,7 @@ class Ad(Chip):
         self.rev1 = ""; f = bytearray(firm); rnd = random.Random(5); f[0x3D0000:0x400000] = b"\xff" * 0x30000
         for a, b in ((0x9000, 0xD000), (0x1F0000, 0x3D0000)): f[a:b] = rnd.randbytes(b - a)         # settings we must not touch; an older firmware
         f[0xD000:0xE000] = pad(entry(3, 2), 4096); f[0xE000:0xF000] = pad(entry(2, 2), 4096); self.f = f; self.first = bytes(f); self.upload(img)
+    def copy(self): c = Chip.copy(self); c.d1, c.d2 = self.d1, self.d2; return c        # still a plain Chip, but one that same() can look at
     def upload(self, img=chooser):
         self.f[SLOT2:SLOT2 + len(img)] = img; e = (SLOT2 + len(img) + 4095) // 4096 * 4096; self.f[SLOT2 + len(img):e] = b"\xff" * (e - SLOT2 - len(img))
         live = struct.unpack_from("<I", self.f, self.d1)[0]; self.f[self.d2:self.d2 + 4096] = pad(entry(live + 1, 0), 4096)

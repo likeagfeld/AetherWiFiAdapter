@@ -17,7 +17,7 @@ tests) BASE_REV=$(cat /tmp/base) UPSTREAM=/src/saturnet/upstream sh $M/tests/run
   while read -r times name; do n=$(grep -c "^\(with [^:]*: \)\?$name\b.*[ :]0 failed" /tmp/all.txt); k=$((k + n)); [ $n = $times ] || { echo "NOT RUN AS NAMED: $name $n times with 0 failed, $times expected"; bad=1; }; done < /src/fit/host/suites.txt
   echo "HOST: $k suites with 0 failed, exit $bad";;
 self) python3 -I $M/tests/mutate_self.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(sed -n "s/^mutate_self: \([0-9]*\),.*/\1/p" /tmp/m.txt); [ "${n:-0}" -ge 63 ] || bad=1;;
-help) objects; python3 -I $M/tests/mutate_help.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(grep -cE "^ *(38|34|[4-9][0-9]) faults planted, 0 not caught" /tmp/m.txt); [ $n = 2 ] || bad=1;;
+help) objects; python3 -I $M/tests/mutate_help.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; set -- $(sed -n "s/^ *\([0-9]*\) faults planted, 0 not caught$/\1/p" /tmp/m.txt); [ $# = 2 ] && [ "$1" -ge 40 ] && [ "$2" -ge 36 ] || bad=1; set -- help;;
 core) python3 $R/firmware/tests/mutate.py | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(sed -n "s/^mutants: \([0-9]*\) tried.*/\1/p" /tmp/m.txt); [ "${n:-0}" -ge 59 ] || bad=1;;
 layer) cd $R/saturnet; sh tests/run_fw.sh 2>&1 | tee /tmp/l.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; grep -q "^FW HOST TESTS: PASS" /tmp/l.txt || bad=1
   python3 tests/fw/mutate_fw.py | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(sed -n "s/^FW MUTATIONS: \([0-9]*\) of.*/\1/p" /tmp/m.txt); [ "${n:-0}" -ge 31 ] || bad=1;;

@@ -235,7 +235,7 @@ jobs:
       - name: Test
         run: bash door-test/run.sh test starts ${{ matrix.who }}
   quiet:
-    name: "real full firmware ${{ matrix.who }}"
+    name: "real full firmware: ${{ matrix.who }}"
     # the same with the real full firmware; only the WiFi driver answers without a radio
     needs: [build, home, full]
     runs-on: ubuntu-24.04
@@ -243,7 +243,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        who: [user, friend]
+        # alone: one start at a time, for the times
+        who: ["user real", "friend real", "user alone", "friend alone"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -266,7 +267,7 @@ jobs:
       - name: BlueRetro's releases
         run: bash door-test/run.sh get
       - name: Test
-        run: bash door-test/run.sh test starts ${{ matrix.who }} real
+        run: bash door-test/run.sh test starts ${{ matrix.who }}
   door:
     name: "${{ matrix.test }}"
     # the rehearsal gets the runners first

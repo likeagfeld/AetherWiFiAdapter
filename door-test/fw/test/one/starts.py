@@ -1,21 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""starts.py friend|user [before] [short] [loop] [call] [slots] [real]: when a start of the full firmware counts as good (dg_one.c), with the stand-in fw/testone. friend: the Door beside a
+"""starts.py friend|user [before] [short] [loop] [call] [slots] | real | alone: when a start of the full firmware counts as good (dg_one.c), with the stand-in fw/testone. friend: the Door beside a
 BlueRetro release, after three failed starts the Door comes. user: the rehearsal's places and the chooser, after three starts 0.2.0 comes. All seconds count from the power.
 before: the stand-in with the component as it was (test/one/before): green only when exactly the checks fail that have to."""
-import sys; BEFORE = "before" in sys.argv; WHO, TODO, did = sys.argv[1], [a for a in sys.argv[2:] if a != "before"] or ["short", "loop", "call"] + ["slots"] * (sys.argv[1] == "friend"), []       # drive.py has a PARTS of its own
+import re, sys; BEFORE = "before" in sys.argv; WHO, TODO, did = sys.argv[1], [a for a in sys.argv[2:] if a != "before"] or ["short", "loop", "call"] + ["slots"] * (sys.argv[1] == "friend"), []       # drive.py has a PARTS of its own
 src = open("/t/test/rehearse/rh.py" if WHO == "user" else "/t/test/one/two.py").read(); sys.argv = ["starts.py", "none"]
+if TODO in (["real"], ["alone"]): src = re.sub(r"prog = open.*", "", src, count=1)        # two.py's stand-in: the real firmware's job has none, and needs none
 exec(src.split('\nif "home" in STEPS')[0] if WHO == "user" else src.split('\nstep("two slots: settings')[0])
 NO_CONFIRM, NET, ONLINE, NEVER_HOME, CRASH_15, CALL_TO_18 = 1, 16, 256, 1024, 2048, 4096; OFF = NET | NEVER_HOME
 def words(c): return [w for w in struct.unpack("<1024I", c.f[COUNT:COUNT + 4096]) if w != NEVER]
-def on(c, secs, todo=None, until=None):
-    """power for so many seconds, whatever happens; until: or up to this line"""
+def on(c, secs, todo=None, until=None, more=0):
+    """power for so many seconds, whatever happens; until: or up to this line and some seconds more"""
     if todo is not None: c.orders(todo)
     open(c.path, "wb").write(c.f); t0 = time.time()
     p = subprocess.Popen(["qemu-system-xtensa", "-drive", "file=/tmp/efuse.bin,if=none,format=raw,id=efuse", "-global", "driver=nvram.esp32.efuse,property=drive,value=efuse", "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
         "-nographic", "-machine", "esp32", "-m", "4M", "-global", "driver=esp32.gpio,property=strap_mode,value=0x12", "-drive", f"file={c.path},if=mtd,format=raw", "-nic", "user,model=open_eth"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     log = [""]; threading.Thread(target=lambda: [log.__setitem__(0, log[0] + x.decode("latin-1")) for x in iter(lambda: os.read(p.stdout.fileno(), 4096), b"")], daemon=True).start()
     while time.time() - t0 < secs and not (until and re.search(until, log[0])): time.sleep(0.02)
-    p.kill(); p.wait(); c.f = bytearray(open(c.path, "rb").read()); return log[0]
+    time.sleep(more); p.kill(); p.wait(); c.f = bytearray(open(c.path, "rb").read()); return log[0]
 RUNS = r"##ONE runs|##DOOR UP|##DOOR why|# [A-Z][a-z]+(?: \w+)? system : \d"
 def ran(l): return ["FULL" if "ONE" in x else "DOOR" if "DOOR" in x else "BLUERETRO" for x in re.findall(RUNS, l)] or (["HOME"] if re.search(r"Project name: +aether-wifi-adapter[\r\n\x1b]", l) else ["nothing"])
 def ready():
@@ -23,18 +24,39 @@ def ready():
     if WHO == "friend":
         g = Chip("v1.8.3"); do(g, KEEP, "DOOR", "keep"); g.f[FULL:0x308000] = prog + b"\xff" * (0x308000 - FULL - len(prog)); g.f[0x308000:0x30E000] = b"\xff" * 0x6000; return g
     img = open(R + "two-rh.bin", "rb").read(); g = Ad(); g.ble(); g.orders(OFF); L = Live(g); L.up(); S.update(list=sign(img), image=img, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}", L.log); L.says("##ONE runs"); time.sleep(14); L.off(); print("       kept:", [hex(w) for w in words(g)]); return g
+def unsure(c):
+    """the chooser's own count: starts in a row that its programs have not called good, ten seconds after their start"""
+    n = 0
+    for w in struct.unpack("<1024I", c.f[HOMES:HOMES + 4096]):
+        if w == NEVER: break
+        n = n + 1 if w >> 16 == 0xFFFF else 0
+    return n
+def close(c, start):
+    """the user's adapter, 12 s from the power: too near to the chooser's ten seconds to promise anything. What has to hold: 0.2.0 comes exactly when the chooser has counted three, and nothing is lost"""
+    keep = bytes(c.f[DOOR:0x3C8000]); seen = []
+    for i in range(20):
+        n = unsure(c); r, l = start(c); seen.append(f"{n}:{r}"); ok(r == ("HOME" if n >= 3 else "FULL"), f"12 s, start {i + 1}: {r}, the chooser had counted {n}", l)
+        if r != "FULL": break
+    if r == "HOME": c.first = c.first[:0x9000] + bytes(c.f[0x9000:0xD000]) + c.first[0xD000:]        # 0.2.0's own settings, its to write: the test had filled them with noise
+    c.same("12 s each"); ok(bytes(c.f[DOOR:0x3C8000]) == keep, "12 s each: the Door and the full firmware as before"); print(f"       12 s each, counted by the chooser before each start and what came: {seen}; the component's count {[hex(w) for w in words(c)[-4:]]}", flush=True)
 def row(args):
     secs, n = args; c = good.copy(); web = []
+    if WHO == "user" and secs == 12 and not BEFORE: return close(c, lambda c: (lambda l: (ran(l)[0], l))(on(c, 12, OFF)))
     for i in range(n):
         l = on(c, secs, OFF); r = ran(l); web += re.findall(r"##WEB \d+ at (\d+) ms", l); ok(r == ["FULL"], f"router off, {secs} s, start {i + 1}: {r}, count {[hex(w) for w in words(c)[-6:]]}", l)
         if r != ["FULL"]: break
     if secs == 25: st = [int(x) for x in re.findall(r"##STACK (\d+)", l)]; ok(st and st[0] > 1000, f"the main task's stack after the note: {st}", l); print("       the main task's stack after the note, bytes never used:", st)
     print(f"       router off, {secs} s each: {i + 1} starts, the last one {r}, page up at {web[:3]} ms, count {[hex(w) for w in words(c)[-4:]]}", flush=True)
+def kind(l): return "FULL" if re.search(r"Project name: +aether-wifi-adapter" + ("-one" if WHO == "user" else "") + r"[\r\n\x1b]", l) and "##DOOR" not in l else ran(l)[0]
+def beside(q):
+    """the real full firmware in its place, kept; on the user's adapter with a home network that is off"""
+    if WHO == "friend": g = Chip("v1.8.3"); do(g, KEEP, "DOOR", "keep"); g.f[FULL:0x308000] = q + b"\xff" * (0x308000 - FULL - len(q)); g.f[0x308000:0x30E000] = b"\xff" * 0x6000; return g
+    g = Ad(); g.ble(); g.orders(0); L = Live(g); L.up(); S.update(list=sign(q), image=q, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}", L.log); L.says(r"joining the saved home network", 90); time.sleep(14); L.off(); return g
 def real(img, name, secs, n):
     """the real full firmware with the quiet WiFi driver: n starts in a row"""
     c = name[1]; first = ""
     for i in range(n):
-        l = on(c, secs, 0); first = first or l; r = "FULL" if re.search(r"Project name: +aether-wifi-adapter" + ("-one" if WHO == "user" else "") + r"[\r\n\x1b]", l) and "##DOOR" not in l else ran(l)[0]; bad = re.findall(r"Guru[^\r\n]*|abort\(\)[^\r\n]*|assert failed[^\r\n]*", l)
+        l = on(c, secs, 0); first = first or l; r = kind(l); bad = re.findall(r"Guru[^\r\n]*|abort\(\)[^\r\n]*|assert failed[^\r\n]*", l)
         ok(r == "FULL" and not bad, f"{name[0]}, {secs} s, start {i + 1}: {r} {bad[:1]}", l)
         if r != "FULL" or bad: break
     print(f"       {name[0]}, {secs} s each: {i + 1} starts, the last one {r}"); print("         ", "\n          ".join(re.sub(r"\x1b\[[\d;]*m", "", x) for x in re.findall(r"[^\r\n]*(?:set-up mode|joining the|this version|this start|firmware in|uploads go|NOT NOTED)[^\r\n]*", first)), flush=True); return l
@@ -43,24 +65,38 @@ if TODO == ["real"]:
     if WHO == "friend":
         step("the real full firmware, two slots, on trial after an update: it notes itself, once"); b = bytearray(open("/o/rh/home-0.2.0.bin", "rb").read()); b[0x10000:0x1F0000] = q + b"\xff" * (0x1E0000 - len(q)); b[0x1F0000:0x1F0000 + 0x1E0000] = b[0x10000:0x1F0000]; b[0xD000:0xF000] = entry(1, 0) + b"\xff" * 0x1FE0
         c = Two.__new__(Two); c.path = "/tmp/realtwo.bin"; c.f = b; l = real(q, ("two slots, set-up mode", c), 32, 1); st = struct.unpack_from("<I", c.f, 0xD018)[0]; ok(l.count("this version is good") == 1 and "NOT NOTED" not in l and st == 2, f"noted once, state {st}", l); real(q, ("two slots, set-up mode, again", c), 15, 5)
-        step("the real full firmware beside the Door, no WiFi saved: its own note after 20 s"); g = Chip("v1.8.3"); do(g, KEEP, "DOOR", "keep"); g.f[FULL:0x308000] = q + b"\xff" * (0x308000 - FULL - len(q)); g.f[0x308000:0x30E000] = b"\xff" * 0x6000
+        step("the real full firmware beside the Door, no WiFi saved: its own note after 20 s"); g = beside(q)
         c = g.copy(); ex = ThreadPoolExecutor(2); a = ex.submit(real, q, ("beside the Door, set-up mode", c), 32, 20); d = ex.submit(real, q, ("beside the Door, set-up mode, short", g.copy()), 15, 20); l = a.result(); d.result(); ok(l.count("this version is good") == 1 and "NOT NOTED" not in l and words(c)[-1] == 0, f"its own note, count {[hex(w) for w in words(c)[-4:]]}", l)
     else:
-        step("the real full firmware through the Door, with a home network that is off"); g = Ad(); g.ble(); g.orders(0); L = Live(g); L.up(); S.update(list=sign(q), image=q, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}", L.log); L.says(r"joining the saved home network", 90); time.sleep(14); L.off()
-        with ThreadPoolExecutor(3) as ex: list(ex.map(lambda s: real(q, ("router off", g.copy()), s, 20), (12, 15, 25)))
+        step("the real full firmware through the Door, with a home network that is off"); g = beside(q)
+        with ThreadPoolExecutor(3) as ex: list(ex.map(lambda s: close(g.copy(), lambda c: (lambda l: (kind(l), l))(on(c, 12, 0))) if s == 12 else real(q, ("router off", g.copy()), s, 20), (12, 20, 25)))
         c = g.copy(); r = [bool(re.search(r"Project name: +aether-wifi-adapter-one", on(c, 5))) for _ in range(3)] + [ran(on(c, 30))]; print("       three times 5 s, then on:", r); ok(r == [True] * 3 + [["HOME"]], f"three short starts: {r}")
+    print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - T0:.0f} s"); os._exit(bool(fails))
+if TODO == ["alone"]:
+    step("the real full firmware, nothing else on this machine: when its page is up, when the start is good, what memory is free (without WiFi buffers)"); q = open("/o/quiet/" + ("rh" if WHO == "user" else "one") + ".bin", "rb").read(); g = beside(q)
+    def times(l): return [int((re.findall(r, l) or [-1])[0]) for r in (r"\((\d+)\)[^\r\n]*Aether WiFi Adapter", r"\((\d+)\)[^\r\n]*aw_port: pin set", r"##PAGE up at (\d+) ms", r"\((\d+)\)[^\r\n]*aedoor: this start is good", r"\((\d+)\)[^\r\n]*this version is good")]
+    say = "firmware's first line, cable up, page up, start good, its own note (ms, -1: never)"
+    for i in range(3):
+        c = g.copy(); l = on(c, 35, 0); t = times(l); print(f"       alone {i + 1}: {say}: {t}", flush=True); ok(t[2] > 0 and t[3] - t[2] >= 6900 and words(c)[-1] == 0, f"alone {i + 1}: {t}, count {[hex(w) for w in words(c)[-3:]]}", l)
+        h = [int(x) for x in re.findall(r"##HEAP \d+ ms free \d+ lowest (\d+)", l)]; ok(len(h) >= 15, f"free memory was looked at {len(h)} times", l)
+    print("\n".join("       " + re.sub(r"\x1b\[[\d;]*m", "", x)[:170] for x in l.splitlines() if re.search(r"^\S*[IWE] \(\d+\)|##PAGE|##HEAP", x)))
+    with ThreadPoolExecutor(3) as ex: a = list(ex.map(lambda i: on(g.copy(), 35, 0), range(3)))
+    for i, l in enumerate(a): print(f"       three at once, {i + 1}: {say}: {times(l)}"); ok(times(l)[2] > 0, f"three at once, {i + 1}: page", l)
     print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - T0:.0f} s"); os._exit(bool(fails))
 good = ready()
 if "short" in TODO:
     did.append("short")
     step("the router is off: twenty starts in a row stay in the games")
-    with ThreadPoolExecutor(3) as ex: list(ex.map(row, ((12, 20), (15, 20), (25, 20))))
+    with ThreadPoolExecutor(3) as ex: list(ex.map(row, ((12, 20), (20 if WHO == "user" and not BEFORE else 15, 20), (25, 20))))
     step("five seconds each: that is the way home"); c = good.copy(); r = [ran(on(c, 5, OFF)) for _ in range(3)] + [ran(on(c, 30, OFF))]; print("      ", r); ok(r == [["FULL"]] * 3 + [["DOOR" if WHO == "friend" else "HOME"]], f"three short starts: {r}")
     step("no page: such a start is not good, however long"); c = good.copy(); r = [ran(on(c, 20, NEVER_HOME)) for _ in range(4)]; print("      ", r); ok(r == [["FULL"]] * 3 + [["DOOR"]], f"no page: {r}")
 if "loop" in TODO:
     did.append("loop")
-    step("a firmware that crashes 15 s after every start"); c = good.copy(); l = on(c, 75, OFF | CRASH_15); r = ran(l); print("       75 s on:", r, "crashes", l.count("##CRASH"), "count", [hex(w) for w in words(c)[-6:]]); ok(l.count("##CRASH") >= 4 and set(r) == {"FULL"}, f"it starts again and again by itself: {r}", l)
-    r = [ran(on(c, 5)) for _ in range(3)] + [ran(on(c, 30))]; print("       three times 5 s, then on:", r); ok(r == [["FULL"]] * 3 + [["DOOR" if WHO == "friend" else "HOME"]], f"out of the loop: {r}")
+    # where the power goes off in the fifth start decides how many short ones are still to come: before its note it is itself the first of the three
+    for more, last, short in ((2, 0xFFFF0000, 2), (9, 0, 3)):
+        step(f"a firmware that crashes 15 s after every start; the power goes off {more} s after the fifth page"); c = good.copy(); l = on(c, 90, OFF | CRASH_15, r"(?s)(?:##CRASH.*?){4}##WEB \d+ at", more); r = ran(l); print("       on:", r, "crashes", l.count("##CRASH"), "count", [hex(w) for w in words(c)[-6:]])
+        ok(l.count("##CRASH") == 4 and r == ["FULL"] * 5, f"it starts again and again by itself: {r}", l); ok(words(c)[-2:] == [0, last], f"count at the end of the loop: {[hex(w) for w in words(c)[-3:]]}, {hex(last)} expected", l)
+        r = [ran(on(c, 5)) for _ in range(short)] + [ran(on(c, 30))]; print(f"       {short} times 5 s, then on:", r); ok(r == [["FULL"]] * short + [["DOOR" if WHO == "friend" else "HOME"]], f"out of the loop: {r}")
 if "call" in TODO:
     did.append("call")
     step("a call is on when the time comes: nothing is written before it ends"); c = good.copy(); n = len(words(c)); l = on(c, 16, OFF | CALL_TO_18); w = words(c); print("       off at 16 s, in the call:", [hex(x) for x in w[n:]]); ok(w[n:] == [0xFFFF0000], f"written during the call, or not counted: {[hex(x) for x in w[n:]]}", l)

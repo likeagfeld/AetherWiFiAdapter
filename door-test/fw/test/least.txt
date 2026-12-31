@@ -52,11 +52,13 @@
   500 full 4 v1.7.3
   500 full 4 v1.6.3
   240 two
-   66 starts user short
-    8 starts user loop call
+   52 starts user short
+   12 starts user loop call
    65 starts friend short
-    8 starts friend loop call slots
+   11 starts friend loop call slots
    18 starts user before
    20 starts friend before
-   62 starts user real
+   48 starts user real
+   10 starts user alone
+    9 starts friend alone
    48 starts friend real

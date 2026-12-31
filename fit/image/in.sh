@@ -12,6 +12,6 @@ python -m esptool --chip esp32 merge_bin -o $O/first-install-$V-4MB.bin --flash_
 echo "== files"; (cd $O; stat -c '%s %n' *.bin; sha256sum *.bin)
 echo "== memory"; idf.py -B build size 2>/dev/null | sed -n '/Memory Type/,$p'
 echo "== the part every build shares"; python $I/same.py $O/aether-wifi-adapter-$V.bin main/net/aw_self_keys.h
-echo "== checks"; python $I/checks.py $O $V main/net/aw_self_keys.h
+echo "== checks"; python $I/checks.py $O $V main/net/aw_self_keys.h | tee /tmp/checks.txt; grep -qE "^IMAGE CHECKS: (3[4-9]|[4-9][0-9]), 0 failed" /tmp/checks.txt
 echo "== names, in the finished image"; python $I/test_names.py $O/aether-wifi-adapter-$V.bin build/aether-wifi-adapter.map
 echo "== names, in the source"; python $I/test_names.py main/net/aw_wifi.c

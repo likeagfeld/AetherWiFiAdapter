@@ -113,7 +113,7 @@ elif part == "b":
     ask("/do?stay1"); offered("the player said goodbye"); OK(ask("/do?x")["stay"] == 1, "the offer alone ends nothing"); ready("ends the wait"); OK(ask("/do?x")["stay"] == 0, "the helper went")
     fresh(); offered("again"); OK(at("=L") == "OK" and at("?") == "%U:0 OK", "Later"); time.sleep(3); OK(at("?") == "%U:0 OK", "and stays so")
     until(lambda: (ask("/api/self") or {}).get("installed"), 150, "behind it, once the Saturn is quiet, it is installed"); OK(at("?") == "%U:0 OK", "still not offered"); time.sleep(10); OK(ask("/do?x")["v"] == "0.1.1", "no restart by itself"); power_off(); start(); OK(up("0.1.2") is not None, "the next power-on starts it")
-else:
+elif part == "c":
     fresh("0.1.3-crashtest")
     for k in (1, 2):
         b0 = ser().count("BOOT 0.1.3"); until(lambda: (ask("/api/self") or {}).get("installed"), 150, "installed unasked"); OK(at("?") == "%U:0 OK", "a version with letters is not offered"); power_off(); start(); until(lambda: ser().count("BOOT 0.1.3") > b0, 60, "it starts"); OK(up("0.1.1") is not None, "it crashes, time %d: the old one is back" % k)
@@ -121,5 +121,6 @@ else:
     fresh("0.1.4-hangtest"); until(lambda: (ask("/api/self") or {}).get("installed"), 150, "installed"); power_off(); start("false"); t = time.time(); until(lambda: "BOOT 0.1.4" in ser(), 60, "it starts")
     j = until(lambda: ask("/do?x"), 200, "a hang ends in the old version"); OK(j and j["v"] == "0.1.1", "it hangs: the old one is back after %.0f s" % (time.time() - t)); say("     " + " | ".join(l for l in ser().split("\n") if "wdt" in l.lower())[-300:])
     fresh(); power_off(); start("false"); up("0.1.1"); offered("with the watchdog"); ready("with the watchdog"); ask_restart(); time.sleep(130); OK(ask("/do?x")["v"] == "0.1.2" and "task_wdt" not in ser().split("BOOT 0.1.2")[-1], "a healthy version is not disturbed by the watchdog")
-if q.poll() is None: power_off()
+else: OK(False, "no such part: " + part)
+if q and q.poll() is None: power_off()
 say("DONE %s, %d failed" % (part, len(fails))); [say("  ", f) for f in fails]; os._exit(1 if fails else 0)

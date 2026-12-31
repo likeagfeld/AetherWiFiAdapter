@@ -13,9 +13,12 @@ bad=0; objects() { L=$R/saturnet; CORE=$R/firmware/components/aw_core; FW=$R/sat
 case $1 in
 tests) BASE_REV=$(cat /tmp/base) UPSTREAM=/src/saturnet/upstream sh $M/tests/run-pc.sh $T 2>&1 | tee /tmp/pc.txt | cut -c1-220; [ ${PIPESTATUS[0]} = 0 ] || bad=1
   sh $R/firmware/tests/run.sh 2>&1 | tee /tmp/ft.txt | tail -40; [ ${PIPESTATUS[0]} = 0 ] || bad=1
-  n=$(grep -c "0 failed" /tmp/pc.txt); echo "HOST: $n lines with 0 failed, exit $bad"; [ $n -ge 15 ] || bad=1;;
-self) python3 -I $M/tests/mutate_self.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; grep -q "^mutate_self: [1-9]" /tmp/m.txt || bad=1;;
-help) objects; python3 -I $M/tests/mutate_help.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; [ $(wc -l < /tmp/m.txt) -ge 2 ] || bad=1;;
-core) python3 $R/firmware/tests/mutate.py | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; grep -q "^mutants: [1-9]" /tmp/m.txt || bad=1;;
+  cat /tmp/pc.txt /tmp/ft.txt > /tmp/all.txt; k=0
+  while read -r times name; do n=$(grep -c "^\(with [^:]*: \)\?$name\b.*[ :]0 failed" /tmp/all.txt); k=$((k + n)); [ $n = $times ] || { echo "NOT RUN AS NAMED: $name $n times with 0 failed, $times expected"; bad=1; }; done < /src/fit/host/suites.txt
+  echo "HOST: $k suites with 0 failed, exit $bad";;
+self) python3 -I $M/tests/mutate_self.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(sed -n "s/^mutate_self: \([0-9]*\),.*/\1/p" /tmp/m.txt); [ "${n:-0}" -ge 63 ] || bad=1;;
+help) objects; python3 -I $M/tests/mutate_help.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(grep -cE "^ *(38|34|[4-9][0-9]) faults planted, 0 not caught" /tmp/m.txt); [ $n = 2 ] || bad=1;;
+core) python3 $R/firmware/tests/mutate.py | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(sed -n "s/^mutants: \([0-9]*\) tried.*/\1/p" /tmp/m.txt); [ "${n:-0}" -ge 59 ] || bad=1;;
+*) echo "no such part: $1"; bad=1;;
 esac
 echo "$1: exit $bad"; exit $bad

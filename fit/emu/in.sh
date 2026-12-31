@@ -17,4 +17,7 @@ if [ $K != up ]; then bash /src/fit/emu/certs.sh /t; fi
 if [ $K != offer ]; then bash /src/fit/image/in.sh > /tmp/image.txt 2>&1 || { tail -40 /tmp/image.txt; exit 1; }; mkdir /i; cp /work/o/aether-wifi-adapter-0.1.1.bin /i/; ls -l /i; app 0.1.0; flash /tmp/flash.bin; cp build/aether-wifi-adapter.bin /tmp/old.bin
 else mkdir -p /t/img; for v in 0.1.1 0.1.2 0.1.3-crashtest 0.1.4-hangtest; do app $v; cp build/aether-wifi-adapter.bin /t/img/$v.bin; [ $v = 0.1.1 ] && flash /t/img/flash.bin; done; ls -l /t/img; fi
 cd /tmp; python3 /t/efuse.py; r=0; python3 /t/drive.py run $([ $K = offer ] && echo $P || echo 0.1.1) | tee /tmp/run.txt || r=1
-n=$(grep -c " ok  " /tmp/run.txt || true); echo "$K $P: $n checks passed, $(grep -c ' FAIL' /tmp/run.txt || true) failed, exit $r"; [ $r = 0 ] && [ $n -ge 5 ]
+n=$(grep -c " ok  " /tmp/run.txt || true); echo "$K $P: $n checks passed, $(grep -c ' FAIL' /tmp/run.txt || true) failed, exit $r"
+# red as well when a part ended early or another one ran in its place
+case "$K $P" in "up ") m=15;; "self ") m=8;; "offer a") m=30;; "offer b") m=35;; "offer c") m=8;; *) echo "no such part"; exit 1;; esac
+[ $r = 0 ] && [ $n -ge $m ] && grep -q " DONE *${P:+$P, }.*0 failed" /tmp/run.txt

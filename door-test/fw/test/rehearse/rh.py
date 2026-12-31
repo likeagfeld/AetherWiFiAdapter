@@ -2,7 +2,7 @@
 """rh.py [STEP...]: the rehearsal file on the emulated chip, beside the real 0.2.0 with its own bootloader and table, exactly as they are on the
 user's adapter (slot 1 confirmed, an older firmware in slot 2). Every power-on compares bootloader, table, settings and slot 1 byte for byte."""
 import os, struct, sys, zlib, random
-STEPS = sys.argv[1:] or ["home", "times", "crash", "states", "install", "life", "ota", "real", "cuts"]
+STEPS = sys.argv[1:] or ["home", "times", "crash", "states", "session", "install", "life", "ota", "real", "cuts"]
 sys.argv = ["drive.py", "v1.8.3"]; src = open("/t/test/door/drive.py").read().split("\ndef whole(")[0]
 src = src.replace('open("/t/test/qemu/run.py").read()', 'open("/t/test/qemu/run.py").read().replace("DOOR, FULL, COUNT, ORDERS = 0x110000, 0x1D0000, 0x30E000, 0x3FF000", "DOOR, FULL, COUNT, ORDERS = 0x130000, 0x2A0000, 0x3CE000, 0x3D7000")')
 exec(src); os.environ["IMG"] = IMG; NAME = "aether-wifi-adapter-one"
@@ -14,6 +14,7 @@ def wifi(ssid, pw): w = b"AETHWIFI" + bytes([len(ssid), len(pw)]) + ssid.ljust(3
 def sent(): n = (len(thedoor) + 4095) // 4096 * 4096; return pad(thedoor, n) + wifi(b"home net", b"correct horse")
 class Ad(Chip):
     """the adapter after the web upload of the chooser"""
+    d1, d2 = 0xD000, 0xE000                     # the start entries: slot 1's, slot 2's
     def __init__(self, firm=base, img=chooser):
         with lock: Chip.n += 1; self.path = f"/tmp/ad{os.getpid()}-{Chip.n}.bin"
         self.rev1 = ""; f = bytearray(firm); rnd = random.Random(5); f[0x3D0000:0x400000] = b"\xff" * 0x30000
@@ -21,15 +22,15 @@ class Ad(Chip):
         f[0xD000:0xE000] = pad(entry(3, 2), 4096); f[0xE000:0xF000] = pad(entry(2, 2), 4096); self.f = f; self.first = bytes(f); self.upload(img)
     def upload(self, img=chooser):
         self.f[SLOT2:SLOT2 + len(img)] = img; e = (SLOT2 + len(img) + 4095) // 4096 * 4096; self.f[SLOT2 + len(img):e] = b"\xff" * (e - SLOT2 - len(img))
-        live = struct.unpack_from("<I", self.f, 0xD000)[0]; self.f[0xE000:0xF000] = pad(entry(live + 1, 0), 4096)
+        live = struct.unpack_from("<I", self.f, self.d1)[0]; self.f[self.d2:self.d2 + 4096] = pad(entry(live + 1, 0), 4096)
     def ble(self, img=None): i = img or sent(); self.f[FLOOR:SLOT2] = pad(i, SLOT2 - FLOOR); self.f[OD:OD + 4096] = pad(entry(1), 4096)
     def full(self, img=None): i = img or fullimg; self.f[FULL:0x3C8000] = pad(i, 0x3C8000 - FULL)
     def same(self, name):
-        for a, b, w in ((0, 0x9000, "bootloader, table"), (0x9000, 0xD000, "our settings"), (0xD000, 0xE000, "slot 1's start entry"), (0xF000, FLOOR, "radio data and slot 1")):
+        for a, b, w in ((0, 0x9000, "bootloader, table"), (0x9000, 0xD000, "our settings"), (self.d1, self.d1 + 4096, "slot 1's start entry"), (0xF000, FLOOR, "radio data and slot 1")):
             ok(self.f[a:b] == self.first[a:b], f"{name}: {w} CHANGED")
     def power(self, wait=45, past=(), more=0, real=False, short=False, off=None):
         """until something says who it is; more: seconds it stays on after that. Returns (who, log)"""
-        before = bytes(self.f[0xE000:0xF000]); open(self.path, "wb").write(self.f); t0 = time.time(); self.took = {}
+        before = bytes(self.f[self.d2:self.d2 + 4096]); open(self.path, "wb").write(self.f); t0 = time.time(); self.took = {}
         p = subprocess.Popen(["qemu-system-xtensa", "-drive", "file=/tmp/efuse.bin,if=none,format=raw,id=efuse", "-global", "driver=nvram.esp32.efuse,property=drive,value=efuse", "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
             "-nographic", "-machine", "esp32", "-m", "4M", "-global", "driver=esp32.gpio,property=strap_mode,value=0x12", "-drive", f"file={self.path},if=mtd,format=raw", "-nic", "user,model=open_eth"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         log = [""]; threading.Thread(target=lambda: [log.__setitem__(0, log[0] + x.decode("latin-1")) for x in iter(lambda: os.read(p.stdout.fileno(), 4096), b"")], daemon=True).start()
@@ -45,7 +46,7 @@ class Ad(Chip):
                 time.sleep(0.02)
         time.sleep(more); p.kill(); p.wait(); self.f = bytearray(open(self.path, "rb").read()); os.unlink(self.path)
         if re.search(HOMESAY, log[0]): self.first = self.first[:0x9000] + bytes(self.f[0x9000:0xD000]) + self.first[0xD000:]        # these are 0.2.0's own to write
-        now = bytes(self.f[0xE000:0xF000]); ok(now[:24] == before[:24] and now[28:] == before[28:], "power-on: more than the 4 state bytes of slot 2's start entry CHANGED")
+        now = bytes(self.f[self.d2:self.d2 + 4096]); ok(now[:24] == before[:24] and now[28:] == before[28:], "power-on: more than the 4 state bytes of slot 2's start entry CHANGED")
         self.same("power-on"); return what, log[0]
 BR = r"# [A-Z][a-z]+(?: \w+)? system : \d"; fullimg = open(R + "one-test.bin", "rb").read()
 def want(c, who, name, **k): r, l = c.power(**k); ok(r in (who if isinstance(who, tuple) else (who,)), f"{name}: {r} instead of {who}", l); print("      ", name, "->", r, re.findall(r"##CHOOSER[^\r\n]*|at \d+ ms", l), [hex(x) for x in homes(c) if x != NEVER], "" if r in (who if isinstance(who, tuple) else (who,)) else state(c), flush=True); return l
@@ -57,7 +58,7 @@ def hook(c, name, who=None, shorts=3):
     than the 10 s after which that program says it is well; the emulated chip can need longer than that until it shows who it is)"""
     n = 0                                               # starts the chooser counted: a Door that gives up after six starts restarts the chip once by itself, so home can come one switch earlier, never later
     for i in range(shorts): n += want(c, ("STARTED", "HOME") if n >= 3 else "STARTED", f"{name}, short start {i + 1}", short=True, more=2).count("##CHOOSER go")
-    want(c, "HOME", f"{name}, the next one"); want(c, "HOME", f"{name}, and it stays"); ok(c.f[0xD000:0xE000] == c.first[0xD000:0xE000], f"{name}: entry")
+    want(c, "HOME", f"{name}, the next one"); want(c, "HOME", f"{name}, and it stays"); ok(c.f[c.d1:c.d1 + 4096] == c.first[c.d1:c.d1 + 4096], f"{name}: entry")
 
 if "home" in STEPS:
     step("0.2.0 alone, then with the chooser in slot 2"); c = Ad(); c.f[0xE000:0xF000] = pad(entry(2, 2), 4096); want(c, "HOME", "before anything")
@@ -95,6 +96,34 @@ if "states" in STEPS:
     for _ in range(img[1]): o += 8 + struct.unpack_from("<I", img, o + 4)[0]
     x = img[end - 1]; more = b"\0" * ((n - o - 8) & ~3); img = img[:o] + struct.pack("<II", 0, len(more)) + more; img[1] += 1; img += b"\0" * (15 - len(img) % 16) + bytes([x]); img[0:0] = b""; img += hashlib.sha256(img).digest()
     long = bytearray(base); long[0x10000:0x10000 + len(img)] = img; c = Ad(firm=long); l = want(c, "HOME", "0.2.0 made longer than its place", past=()); ok("why 6" in l, "the chooser says why", l)
+if "session" in STEPS:
+    # another valid firmware of ours was in slot 2, ran, and 0.2.0 came back: the entries as ESP-IDF leaves them, and that firmware is still there
+    step("after other firmware in slot 2 and the way back to 0.2.0"); g = bytearray(base[0x10000:0x10000 + 0x1E0000]); o = 24
+    for _ in range(g[1]): o += 8 + struct.unpack_from("<I", g, o + 4)[0]
+    end = o + 16 - o % 16; g = g[:end]; g[48:80] = b"0.1.1".ljust(32, b"\0"); x = 0xEF; o = 24
+    for _ in range(g[1]):
+        n = struct.unpack_from("<I", g, o + 4)[0]
+        for y in g[o + 8:o + 8 + n]: x ^= y
+        o += 8 + n
+    g[end - 1] = x; other = bytes(g) + hashlib.sha256(g).digest(); ok(SLOT2 + len(other) > FULL + 0x10000, "the other firmware reaches into the full firmware's place")
+    AT = lambda l: re.findall(r"Loaded app from partition at offset (0x[0-9a-f]+)", l)[-1:]
+    def after(name, one, two, swap=False, old=False):
+        c = Ad(); c.d1, c.d2 = (0xE000, 0xD000) if swap else (0xD000, 0xE000); c.f[SLOT2:0x3D0000] = pad(other, 0x1E0000)
+        c.f[c.d1:c.d1 + 4096] = pad(entry(*one), 4096); c.f[c.d2:c.d2 + 4096] = pad(entry(*two), 4096)
+        if old: c.f[0x3D0000:0x400000] = random.Random(9).randbytes(0x30000)              # what an older BlueRetro kept there: our firmware never writes to it
+        c.first = bytes(c.f); return c
+    def visit(a):
+        name, k = a; c = after(name, **k); l = want(c, "HOME", f"{name}: before", more=2); ok(AT(l) == ["0x10000"], f"{name}: 0.2.0 from slot 1: {AT(l)}", l); c.upload()
+        want(c, "BLUERETRO", f"{name}: BlueRetro", more=13); well(c, name); hook(c, name); c.upload(); want(c, "BLUERETRO", f"{name}: second visit", more=13); well(c, name); return c
+    c = after("it runs", (3, 2), (4, 2)); c.d1, c.d2 = c.d2, c.d1; l = want(c, "HOME", "the other firmware runs", more=2); ok(AT(l) == ["0x1f0000"] and "0.1.1" in l, f"from slot 2: {AT(l)}", l)
+    # 0.2.0 is NOT the one that runs: then the upload goes over it, into slot 1. The adapter has to stay with the other firmware
+    c.f[0x10000:0x10000 + len(chooser)] = chooser; c.f[0xD000:0xE000] = pad(entry(5, 0), 4096); c.first = bytes(c.f)
+    for i in range(3): r, l = c.power(wait=60, more=2); ok(r == "HOME" and AT(l) == ["0x1f0000"], f"sent from the wrong firmware, start {i + 1}: {r} {AT(l)}", l)
+    CASES = [("switched back", dict(one=(5, 2), two=(4, 2))), ("never confirmed", dict(one=(3, 2), two=(4, 4))), ("called bad", dict(one=(3, 2), two=(4, 3))), ("many changes, old data behind the slots", dict(one=(41, 2), two=(40, 2), old=True)),
+             ("entries the other way round", dict(one=(9, 2), two=(8, 2), swap=True))]
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", 3))) as ex: cs = list(ex.map(visit, CASES))
+    c = cs[3]; c.ble(); L = Live(c); j = L.up(); ok(j.get("ok") and j.get("blueretro") == "v25.04" and j.get("ssid") == "home net" and not j.get("full"), f"the Door, with the other firmware's rest in the full firmware's place: {j}", L.log)
+    S.update(list=sign(fullimg), image=fullimg, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}"); L.says("##DONE FULL"); time.sleep(11); L.off(); c.same("kept"); want(c, "FULL", "next power-on", more=12); hook(c, "home after all of it")
 if "install" in STEPS:
     step("the Door with the WiFi behind it, as BlueRetro's updater leaves it"); c = Ad(); want(c, "BLUERETRO", "BlueRetro", more=13); c.ble(); L = Live(c); j = L.up(); print("      ", j)
     ok(j.get("ok") and j.get("blueretro") == "v25.04" and j.get("ssid") == "home net" and not j.get("kept"), f"the Door: {j}", L.log); r = who(); ok(r and r.startswith(b"AETHER!1 "), f"network question: {r}"); time.sleep(11); L.off(); c.same("Door"); well(c, "Door")

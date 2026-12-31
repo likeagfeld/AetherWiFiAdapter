@@ -112,6 +112,7 @@ jobs:
           - "rh times"
           - "rh crash"
           - "rh states"
+          - "rh session"
           - "rh install"
           - "rh life"
           - "rh ota"

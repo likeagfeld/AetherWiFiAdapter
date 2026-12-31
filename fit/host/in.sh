@@ -7,7 +7,7 @@ mkdir /work/b; cp -r /src/fit/host/base/firmware /work/b/; git config --global u
 (cd $R; git init -q; cp -r . /work/keep; rm -rf firmware; cp -r /work/b/firmware .; git add -A; git commit -q -m base; git rev-parse HEAD > /tmp/base; rm -rf firmware; cp -r /work/keep/firmware .; git add -A; git commit -q -m tree)
 bad=0; objects() { L=$R/saturnet; CORE=$R/firmware/components/aw_core; FW=$R/saturnet/aether/fw; mkdir -p $T/p2lib $T/keep
   I="-I$M -I$R/saturnet/aether -I$AEL -I$CORE/include -I$L/helper/p2 -I$FW"
-  for f in aw_help aw_live aw_shell aw_side aw_door aw_call aw_modem; do gcc -std=gnu11 -O1 -g -w $I -c $M/$f.c -o $T/$f.o || exit 2; done
+  for f in aw_help aw_live aw_fig aw_shell aw_side aw_door aw_call aw_modem; do gcc -std=gnu11 -O1 -g -w $I -c $M/$f.c -o $T/$f.o || exit 2; done
   (cd $T/p2lib; gcc -std=gnu11 -O1 -c $I $CORE/aw_sha256.c $AEL/ael_link.c $AEL/ael_msg.c $AEL/ael_con.c $FW/aefw.c $L/helper/p2/p2_*.c) || exit 2
   gcc -std=gnu11 -O1 -c -DAEFW_KEEP $I $FW/aefw.c -o $T/keep/aefw.o || exit 2; }
 case $1 in

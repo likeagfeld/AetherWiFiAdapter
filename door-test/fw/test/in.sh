@@ -48,6 +48,8 @@ fullfw) for w in ${1:-rh one}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /
     cp build/aether-wifi-adapter*.bin /o/rh/full-$w.bin; cp build/aether-wifi-adapter*.elf /o/rh/full-$w.elf; ls -l /o/rh/full-$w.bin
     # the calls the component has to get do get there
     xtensa-esp32-elf-objdump -d /o/rh/full-$w.elf > /tmp/full.dis; for f in aw_ota_confirm aw_ota_on_trial nvs_flash_init nvs_flash_erase httpd_start; do n=$(grep -c "call[x0-9]*.*<__wrap_$f>" /tmp/full.dis); m=$(grep "call[x0-9]*.*<$f>" /tmp/full.dis | wc -l); echo "$f: $n calls to the component, $m past it"; [ $n -gt 0 ] || exit 1; done
+    # what the build really used: every mDNS query that waits holds 1.7 KB
+    echo "full-$w: $(grep MDNS_ACTION_QUEUE_LEN build/sdkconfig)"; grep -q "^CONFIG_MDNS_ACTION_QUEUE_LEN=8$" build/sdkconfig || exit 1
     idf.py -B build size 2>/dev/null | sed -n '/Memory Type/,$p'; done;;
 quiet) export AE_QUIET=/t/test/quiet; for w in rh one; do cd $W/full-$w      # after fullfw: the same source once more for the emulator, with a WiFi driver that does nothing. Never for an adapter
     idf.py -B quiet -D SDKCONFIG=quiet/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > quiet.log 2>&1 || { tail -30 quiet.log; exit 1; }

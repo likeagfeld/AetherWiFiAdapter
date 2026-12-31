@@ -12,4 +12,7 @@ for w in (b"update.txt", b"/api/meas"): chk("not in: %s" % w.decode(), w not in 
 chk("no self-update: only the page's two asks, no handler for them", b.count(b"/api/self") == 2 and b"\0/api/self\0" not in b)
 # the TLS library's own marks stand in every such image, begin and end back to back; a key would have its text after the mark
 chk("no private key", not re.search(rb"BEGIN [A-Z ]*PRIVATE KEY-----[\r\n]*[A-Za-z0-9+/=]{16}", b))
+c = bytearray(open(sys.argv[1], "rb").read())      # what two builds of one source share: without time, date, the linked program's checksum and the closing ones
+for a, e in ((112, 144), (176, 208), (len(c) - 33, len(c))): c[a:e] = bytes(e - a)
+print("SAME-PART", len(c), hashlib.sha256(c).hexdigest())
 print("LOOK: %d, %d failed" % (n, bad)); sys.exit(bad != 0 or n < 18)

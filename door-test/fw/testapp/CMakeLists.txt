@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# -DAEDOOR_WHO=DOOR|ONE [-DDG_TEST=1]
+cmake_minimum_required(VERSION 3.16)
+set(EXTRA_COMPONENT_DIRS ../components)
+if(AEDOOR_REHEARSE)
+    list(APPEND EXTRA_COMPONENT_DIRS ../rehearse/rh_app)
+    set(COMPONENTS main rh_app)
+else()
+    set(COMPONENTS main)
+endif()
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(COMPILE_OPTIONS "-DTESTAPP=1" APPEND)
+if(AEDOOR_WHO STREQUAL "ONE")
+    project(aether-wifi-adapter-one)
+else()
+    project(aether-wifi-adapter-door)
+endif()

@@ -1,0 +1,3 @@
+config AEDOOR_IS_DOOR
+    bool "This program is the Door"
+    default n

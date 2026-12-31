@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aether WiFi Adapter</title>
+<style>
+:root{--bg:#060b1f;--pane:#0a1026;--head:#101c48;--line:#24345e;--text:#e8eef8;--dim:#93a6c8;--accent:#409cff;--ok:#4fe08f;--warn:#ffc65c}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;color:var(--text);background:var(--bg)}
+main{max-width:600px;margin:0 auto;padding:20px 16px 40px}h1{font-size:1.15rem;letter-spacing:.14em;text-transform:uppercase;font-weight:600;margin:4px 0 16px}
+section{background:var(--pane);border:1px solid var(--line);border-radius:3px;margin:0 0 16px;padding:0 14px 14px}
+h2{margin:0 -14px 12px;padding:9px 14px;background:var(--head);font-size:.95rem;font-weight:600;border-bottom:1px solid var(--line)}
+p{margin:0 0 8px}label{display:block;color:var(--dim);font-size:.9rem;margin:8px 0 3px}
+input{width:100%;padding:9px 10px;font:inherit;color:var(--text);background:#050916;border:1px solid var(--line);border-radius:2px}
+button{margin:12px 8px 0 0;padding:10px 18px;font:600 .95rem system-ui,sans-serif;color:var(--text);background:rgba(64,156,255,.18);border:1px solid var(--accent);border-radius:2px;cursor:pointer}
+button.q{border-color:var(--line);background:#0f1d4a}button:disabled{opacity:.5}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+progress{width:100%;margin-top:10px}.note{color:var(--dim);font-size:.9rem}#msg{color:var(--warn);min-height:1.5em}[hidden]{display:none!important}summary{cursor:pointer;margin-top:14px;color:var(--dim)}
+</style></head><body><main>
+<h1>Aether WiFi Adapter</h1><p id="top">Connecting…</p><p id="msg" role="status"></p>
+<section id="wifi" hidden><h2>1. Your WiFi</h2><p id="w-now"></p>
+<form id="f-wifi"><label for="ssid">Network name (2.4 GHz)</label><input id="ssid" name="ssid" maxlength="32" autocapitalize="none" autocomplete="off" required>
+<label for="pass">Password</label><input id="pass" name="pass" type="password" maxlength="63" autocomplete="off"><button>Connect</button></form></section>
+<section id="inst" hidden><h2>2. Install</h2><p id="i-now"></p><button id="b-fetch">Download and install</button><progress id="bar" max="100" value="0" hidden></progress>
+<details><summary>No internet? Use a file</summary><label for="file">Aether firmware file (.aether)</label><input id="file" type="file"></details></section>
+<section id="use" hidden><h2>3. Use it</h2><p id="u-now"></p><button id="b-use"></button></section>
+<section id="back" hidden><h2>Back to BlueRetro</h2><p id="b-now"></p><button id="b-back" class="q">Back to BlueRetro</button>
+<p class="note">Also without this page: hold the adapter's button for 15 seconds while it is on.</p></section>
+</main><script>
+const $=i=>document.getElementById(i),T=(i,t)=>{if($(i).textContent!==t)$(i).textContent=t},show=(i,v)=>$(i).hidden=!v;let s={},own=0,end='';
+async function post(u,b){try{const r=await fetch(u,{method:'POST',headers:{'X-Aether':'1'},body:b||''});if(r.status==401)return{ok:false,msg:'The adapter password is needed.'};return await r.json()}catch(e){return{ok:false,msg:'No answer from the adapter. Is this device still on its WiFi?',lost:1}}}
+const net={none:'Not connected yet.',joining:'Connecting…',home:'Connected.',failed:'That did not work. Check the name and the password.'};
+function draw(){
+ const busy=s.busy||own,old=s.blueretro?'BlueRetro '+s.blueretro:'BlueRetro';
+ T('top',!s.ok?'Aether cannot be installed here: '+s.why+'. Nothing was changed.':s.start==5?'Aether did not start three times. Install it again, or go back to BlueRetro.':s.kept?'Aether is installed on this adapter.':'Until you press “Keep Aether”, BlueRetro comes back when the power goes off.');
+ show('wifi',s.ok);show('inst',s.ok);show('use',s.ok&&s.full&&!busy);show('back',1);
+ T('w-now',net[s.net]+(s.ssid&&s.net!='none'?' ('+s.ssid+')':''));
+ T('i-now',busy?(s.total?'Installing: '+Math.floor(100*s.have/s.total)+'%. Leave the power on.':'Asking for the newest version…'):s.text||(s.full?'Version '+s.full+' is installed.':'Not installed yet.'));
+ $('b-fetch').disabled=busy||s.net!='home';$('file').disabled=busy;show('bar',busy);$('bar').value=s.total?100*s.have/s.total:0;
+ T('u-now',s.kept?'Start version '+s.full+'.':'Aether '+s.full+' is ready. Press the button, and it starts whenever the power comes on. '+old+' stays on the adapter.');T('b-use',s.kept?'Start Aether':'Keep Aether');
+ T('b-now',s.ok?old+' is still on this adapter. Your controllers and settings are kept.':'It starts when you switch the power off and on.');$('b-back').disabled=busy}
+async function look(){if(end){T('top',end);return}if(!own)try{const r=await fetch('/api/state');s=await r.json();if(!s.leaving)draw()}catch(e){}setTimeout(look,1000)}
+function over(t){end=t;for(const i of['wifi','inst','use','back'])show(i,0);T('msg','');T('top',t)}
+$('f-wifi').onsubmit=async e=>{e.preventDefault();const r=await post('/api/wifi',new URLSearchParams(new FormData(e.target)).toString());T('msg',r.msg);if(r.ok)$('pass').value=''};
+$('b-fetch').onclick=async()=>{const r=await post('/api/fetch');T('msg',r.msg)};
+$('b-use').onclick=async()=>{const r=await post(s.kept?'/api/start':'/api/keep');r.ok?over('Aether is starting. This WiFi disappears; the adapter is now on your home network.'):T('msg',r.msg)};
+$('b-back').onclick=async()=>{if(!confirm('Go back to BlueRetro? The WiFi details on the adapter are erased.'))return;const r=await post('/api/back');r.ok?over('BlueRetro is starting. This WiFi disappears.'):T('msg',r.msg)};
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;T('msg','');own=1;let r;
+ try{const b=new Uint8Array(await f.arrayBuffer()),t=new TextDecoder('latin1').decode(b.subarray(0,1600)),m=/\nsig = [0-9a-f]+\n/.exec(t);
+ if(!m)r={ok:false,msg:'This is not one of our firmware files.'};else{const a=m.index+m[0].length,im=b.subarray(a);r=await post('/api/signed',b.subarray(0,a));
+ for(let at=0,no=0;r.ok&&r.msg!='done';){s.have=at;s.total=im.length;draw();r=await post('/api/image?off='+at,im.subarray(at,at+32768));if(r.lost&&no++<20){await new Promise(w=>setTimeout(w,1000));r={ok:true};continue}if(!r.lost){no=0;at=r.have}}}}
+ catch(x){r={ok:false,msg:'The file could not be read.'}}own=0;e.target.value='';T('msg',r.ok?'':r.msg)};
+look();
+</script></body></html>

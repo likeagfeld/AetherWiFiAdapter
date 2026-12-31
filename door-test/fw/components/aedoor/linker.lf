@@ -1,0 +1,8 @@
+# the guard runs with the flash cache off
+[mapping:aedoor]
+archive: libaedoor.a
+entries:
+    dg_core (noflash)
+    dg_gate (noflash)
+    if AEDOOR_IS_DOOR = y:
+        dg_hw (noflash)

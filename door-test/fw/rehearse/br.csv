@@ -1,0 +1,6 @@
+# only for the build: the table BlueRetro really reads is made by image.py
+nvs,      data, nvs,     0x297000, 0x4000,
+otadata,  data, ota,     0x29B000, 0x2000,
+phy_init, data, phy,     0x29D000, 0x1000,
+factory,  app,  factory, 0x2A0000, 1M,
+storage,  data, spiffs,  0x3A0000, 0x28000,

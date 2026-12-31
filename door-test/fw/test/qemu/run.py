@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""The guard, the loader and the write gate on the emulated chip, started by BlueRetro's own release bootloaders.
+run.py MODE JOBS VERSION...   MODE: look (one start, print all), alone (BlueRetro by itself), probe (how long reading takes), short, full.   Paths come from the environment:
+ZIPS (release zips), IMG (door-test.bin, one-test.bin)."""
+import glob, hashlib, os, queue, re, struct, subprocess, sys, threading, time, zipfile, zlib
+from concurrent.futures import ThreadPoolExecutor
+ZIPS, IMG = os.environ["ZIPS"], os.environ["IMG"]
+DOOR, FULL, COUNT, ORDERS = 0x110000, 0x1D0000, 0x30E000, 0x3FF000
+NOTHING, KEEP, BACK, CONFIRM, ASK, GATE, CRASH, HANG, PROBE = range(9)
+# a version with @ED: a chip that says it is revision 1.0; @1 also has that revision's ROM code. The substitute for that ROM (tools/romflat.py)
+# stops BlueRetro itself at an assert in its start-up, so there "BlueRetro runs" means: the bootloader has started its program
+NEVER = 0xFFFFFFFF
+fails, checks, lock, seen_reset = [], [0], threading.Lock(), []
+
+def ok(c, what, log=""):
+    with lock:
+        checks[0] += 1
+        if not c: fails.append(what); print("FAIL", what, "|", re.sub(r"\s+", " ", log)[-600:], flush=True)
+
+def parts(v):
+    v = v.split("@")[0]
+    z = zipfile.ZipFile(glob.glob(f"{ZIPS}/{v}/*.zip")[0]); n = z.namelist()
+    app = next(x for w in ("BlueRetro_hw1_saturn.bin", "BlueRetro_saturn.bin", "BlueRetro_saturn_external.bin", "BlueRetro_saturn_spiffs.bin") for x in n if x.split("/")[-1] == w)
+    return [z.read(next(x for x in n if x.endswith(e))) for e in ("bootloader.bin", "partition-table.bin")] + [z.read(app)]
+
+def entry(seq, state=0xFFFFFFFF, label=b"\xff" * 20):
+    return struct.pack("<I20sII", seq, label, state, zlib.crc32(struct.pack("<I", seq), 0xFFFFFFFF) & 0xFFFFFFFF)
+
+class Chip:
+    n = 0
+    def __init__(self, v, full=True, door=None):
+        with lock: Chip.n += 1; self.path = f"/tmp/chip{Chip.n}.bin"
+        self.rev1 = {"1": "EDR"}.get(v.partition("@")[2], v.partition("@")[2]); b, t, a = parts(v); f = bytearray(b"\xff" * 0x400000)
+        for at, d in ((0x1000, b), (0x8000, t), (0x10000, a)): f[at:at + len(d)] = d
+        for i in range(0x210000, 0x310000, 4): f[i:i + 4] = struct.pack("<I", (i * 2654435761) & 0xFFFFFFFF)     # an old BlueRetro update
+        d = door or open(IMG + "/door-test.bin", "rb").read(); f[DOOR:DOOR + 0x100000] = d + b"\xff" * (0x100000 - len(d)); self.f = f
+        if full: self.install()
+        self.f[0xD000:0xE000] = entry(1) + b"\xff" * 0xFE0; self.first = bytes(f)
+    def install(self):
+        d = open(IMG + "/one-test.bin", "rb").read(); self.f[FULL:FULL + len(d)] = d
+    def update(self):
+        """what BlueRetro's updater leaves: it asks for an unknown size, so ESP-IDF erases the whole slot, the start of the full firmware too"""
+        d = open(IMG + "/door-test.bin", "rb").read(); self.f[DOOR:DOOR + 0x100000] = d + b"\xff" * (0x100000 - len(d)); self.f[0xD000:0xE000] = entry(1) + b"\xff" * 0xFE0
+    def orders(self, todo=0, cut=NEVER, how=0, stage=0, kind=0):
+        self.f[ORDERS:ORDERS + 24] = struct.pack("<6I", 0x54534554, cut, how, stage, kind, todo)
+    def copy(self):
+        c = Chip.__new__(Chip); c.f = bytearray(self.f); c.first = self.first; c.rev1 = self.rev1
+        with lock: Chip.n += 1; c.path = f"/tmp/chip{Chip.n}.bin"
+        return c
+    def power(self, wait=40, past=(), raw=False):
+        """one power-on until the chip has said what runs; then the power goes. Returns (what, log)"""
+        open(self.path, "wb").write(self.f)
+        p = subprocess.Popen(["qemu-system-xtensa", "-drive", f"file=/tmp/efuse{'1' if 'E' in self.rev1 else ''}.bin,if=none,format=raw,id=efuse", "-global", "driver=nvram.esp32.efuse,property=drive,value=efuse",
+            "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true", "-nographic", "-machine", "esp32", "-m", "4M", "-global", "driver=esp32.gpio,property=strap_mode,value=0x12",
+            "-drive", f"file={self.path},if=mtd,format=raw", "-nic", "none"] + ("R" in self.rev1) * ["-L", "/tmp/rom0"] + ("D" in self.rev1) * ["-device", "loader,addr=0x3ff6607c,data=0x16042000,data-len=4"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        q = queue.Queue(); threading.Thread(target=lambda: ([q.put(x) for x in iter(lambda: os.read(p.stdout.fileno(), 4096), b"")], q.put(None)), daemon=True).start()
+        log, end, what = "", time.time() + wait, "silent"
+        while time.time() < end:
+            try: x = q.get(timeout=max(0.01, end - time.time()))
+            except queue.Empty: break
+            if x is None: what = "qemu ended"; break
+            log += x.decode("latin-1")
+            if raw: continue
+            m = [(t.start(), k) for k, r in (("DOOR", r"##DONE DOOR -?\d+\r?\n"), ("FULL", r"##DONE FULL -?\d+\r?\n"), ("BLUERETRO", r"Project name: +BlueRetro" if "R" in self.rev1 else r"# [A-Z][a-z]+(?: \w+)? system : \d"), ("CUT", "##CUT"),
+                 ("STAGE", r"##STAGE \d \w+"), ("PANIC", r"Guru Meditation|abort\(\)|Fatal exception|assert failed")) if k not in past for t in [re.search(r, log)] if t]
+            if m: what = min(m)[1]; break
+        p.kill(); p.wait(); self.f = bytearray(open(self.path, "rb").read()); os.unlink(self.path)
+        return what, log
+    def untouched(self, name, door_too=True):
+        """BlueRetro's own places and the Door are byte for byte as they were"""
+        for a, b, w in ((0, 0xD000, "bootloader, table, settings"), (0xF000, DOOR, "BlueRetro"), (DOOR, FULL, "Door"), (0x310000, ORDERS, "BlueRetro's settings")):
+            ok(self.f[a:b] == self.first[a:b], f"{name}: {w} changed")
+
+def seq(c, name, want):
+    logs = ""
+    for i, w in enumerate(want):
+        r, l = c.power(); logs = l
+        ok(r == w, f"{name}: power-on {i + 1}: {r} instead of {w}", l)
+        if r != w: return False
+    return True
+
+def do(c, todo, who, name):
+    c.orders(todo); r, l = c.power(); ok(r == who and f"##DONE {who} 0" in l, f"{name}: order {todo}: {r}", l); c.orders(); return l
+
+made, making = {}, threading.Lock()
+def kept(v):
+    with making:
+        if v not in made: c = Chip(v); do(c, KEEP, "DOOR", f"{v} keep"); made[v] = c
+        return made[v].copy()
+
+def rollback(v):
+    """does this bootloader touch an entry marked new or on trial? One with rollback would"""
+    for state in (0, 1):
+        c = Chip(v); c.f[0xD000:0xE000] = entry(1, state) + b"\xff" * 0xFE0; c.orders(stage=1, kind=2); before = bytes(c.f[0xD000:0xF000]); r, l = c.power()
+        ok(r == "STAGE" and bytes(c.f[0xD000:0xF000]) == before, f"{v} state {state}: {r}, entry {'as it was' if bytes(c.f[0xD000:0xF000]) == before else 'CHANGED'}", l)
+
+def foreign(v):
+    """a seller's own table: the start entries are somewhere else. One power-on, and BlueRetro is back for good"""
+    c = Chip(v); f = c.f; rows = ((1, 0, 0x9000, 0x2000), (1, 2, 0xB000, 0x4000), (1, 1, 0xF000, 0x1000), (0, 0, 0x10000, 0x100000), (0, 16, DOOR, 0x100000), (0, 17, 0x210000, 0x100000), (1, 0x82, 0x310000, 0xF0000))
+    f[0x8000:0xF000] = b"\xff" * 0x7000
+    for i, r in enumerate(rows): f[0x8000 + 32 * i:0x8020 + 32 * i] = struct.pack("<HBBII16sI", 0x50AA, *r, b"p%d" % i, 0)
+    f[0x9000:0x9020] = entry(1); before = bytes(f)
+    for cut in (None, 0, 1, 2, 3):
+        c.f[:] = before; c.orders(cut=NEVER if cut is None else 0, how=cut or 0); r, l = c.power()
+        if cut is not None: ok(r == "CUT", f"{v} foreign table, cut how {cut}: {r}", l); c.orders()
+        seq(c, f"{v} foreign table, cut {cut}", ["BLUERETRO"] * 2); ok(c.f[0x9020:0xB000] == before[0x9020:0xB000] and c.f[0x10000:0x310000] == before[0x10000:0x310000] and c.f[:0x9000] == before[:0x9000], f"{v} foreign table: something else changed")
+
+def updated(v):
+    """an adapter whose BlueRetro came by Bluetooth: once (the Door lands in the second slot) and twice (it lands in the first, BlueRetro runs from the
+    second). Without a factory reset the Door cannot stay: the BlueRetro that was running must be back in the same power-on, and stay"""
+    br = parts(v)[2]; door = open(IMG + "/door-test.bin", "rb").read()
+    for name, d, b, e in (("once", 0x210000, DOOR, (1, 2)), ("twice", DOOR, 0x210000, (3, 2))):
+        c = Chip(v, full=False)
+        for at, x in ((d, door), (b, br)): c.f[at:at + 0x100000] = x + b"\xff" * (0x100000 - len(x))
+        for i in (0, 1): c.f[0xD000 + 4096 * i:0xE000 + 4096 * i] = entry(e[i]) + b"\xff" * 0xFE0
+        start = bytes(c.f)
+        for cut in (None, 0, 1, 2, 3):
+            c.f[:] = start; c.orders(cut=NEVER if cut is None else 0, how=cut or 0); before = bytes(c.f)
+            if cut is not None: r, l = c.power(); ok(r == "CUT", f"{v} updated {name}, cut how {cut}: {r}", l); c.orders()
+            for i in range(2):
+                r, l = c.power(); ok(r == "BLUERETRO", f"{v} updated {name}, cut {cut}, power-on {i + 1}: {r}", l)
+            live = max((s for i in (0, 1) for s, st in [(struct.unpack_from("<I", c.f, 0xD000 + 4096 * i)[0], struct.unpack_from("<I", c.f, 0xD018 + 4096 * i)[0])] if s != NEVER and st not in (3, 4)), default=0)
+            ok(live and (DOOR, 0x210000)[(live - 1) % 2] == b, f"{v} updated {name}, cut {cut}: the older BlueRetro is not the one that runs ({live})")
+            ok(c.f[b:b + 0x100000] == start[b:b + 0x100000] and c.f[0x10000:DOOR] == start[0x10000:DOOR] and c.f[:0xD000] == start[:0xD000] and c.f[0x310000:ORDERS] == start[0x310000:ORDERS], f"{v} updated {name}: BlueRetro changed")
+
+def first(v):
+    c = Chip(v); c.orders(); r, l = c.power(); ok(r == "DOOR" and "##DOOR why 0 once 1" in l and "##CPU 1 big a constant" in l, f"{v} first start: {r}", l)
+    print(v, re.findall(r"##ENTRY[^\r\n]*", l)[:1], flush=True)
+    seq(c, f"{v} never kept", ["BLUERETRO"] * 2); c.untouched(f"{v} first")
+
+def life(v):
+    c = kept(v); r, l = c.power(); ok(r == "FULL" and "##CPU 1 big a constant" in l and "aether-wifi-adapter-one" in l, f"{v} full: {r}", l)
+    do(c, CONFIRM, "FULL", f"{v} confirm")
+    seq(c, f"{v} six quick ones", ["FULL", "FULL", "FULL", "DOOR", "DOOR", "BLUERETRO", "BLUERETRO"]); c.untouched(f"{v} six")
+    c.update(); c.orders(KEEP); r, l = c.power(); ok("##DONE DOOR 1" in l, f"{v} second install, keep before the full firmware is there again: {r}", l); c.orders(); seq(c, f"{v} and so not kept", ["BLUERETRO"])
+    c.update(); c.install(); c.orders(); ok(c.power()[0] == "DOOR", f"{v} second install"); seq(c, f"{v} second install not kept", ["BLUERETRO"])
+    c.update(); c.install(); do(c, KEEP, "DOOR", f"{v} third install"); do(c, ASK, "FULL", f"{v} ask")
+    l = do(c, CONFIRM, "DOOR", f"{v} asked, and the Door well"); ok("why 6" in l, f"{v} asked", l)          # a request counts for one start
+    do(c, BACK, "FULL", f"{v} back from the full firmware"); seq(c, f"{v} back", ["BLUERETRO"] * 2); c.untouched(f"{v} life")
+
+def ends_well(c, name, most):
+    last = []
+    for i in range(most):
+        r, l = c.power(); last.append(r)
+        if r == "BLUERETRO": break
+        if r not in ("DOOR", "FULL"): break
+    ok(r == "BLUERETRO", f"{name}: {last}", l); ok(c.power()[0] == "BLUERETRO", f"{name}: does not stay"); c.untouched(name)
+
+def cuts(base, todo, name, most, want):
+    """every write and erase, first those of the guard (0, 1, ...), then those of the running firmware (0x100, ...); want: how many of each there must be"""
+    n = [layer(base, todo, name, most, start) for start in (0, 0x100)]; print(f"{name}: writes of the guard {n[0]}, of the firmware {n[1]}, each cut in 4 ways", flush=True)
+    ok(n == want, f"{name}: {n} writes instead of {want}")
+
+def layer(base, todo, name, most, start):
+    out, k = [], start
+    while k < start + 12:
+        end = False
+        for how in range(4):
+            c = base.copy(); c.orders(todo, cut=k, how=how); r, l = c.power()
+            if r != "CUT": end = True; ok(r in ("DOOR", "FULL", "BLUERETRO"), f"{name}: cut {k}: {r}", l); break
+            c.orders(); out.append(k); ends_well(c, f"{name} cut {k} how {how}", most)
+        if end: break
+        k += 1
+    return k - start
+
+def broken(v, kind, stage, is_kept):
+    n = f"{v} {'kept' if is_kept else 'first'} {'crash' if kind == 1 else 'hang'} at {stage}"
+    c = kept(v) if is_kept else Chip(v)
+    if stage < 9: c.orders(stage=stage, kind=kind); r, l = c.power(); ok(r == "STAGE", f"{n}: {r}", l)
+    else:
+        c.orders(CRASH if kind == 1 else HANG); r, l = c.power(wait=12); ok(r == ("PANIC" if kind == 1 else "silent"), f"{n}: {r}", l)
+    # the fault stays: power on and off until BlueRetro comes
+    last = []
+    for i in range(7):
+        r, l = c.power(wait=12); last.append(r)
+        if r == "BLUERETRO": break
+    want = stage != 1 or not is_kept
+    if stage == 1: print(n, last, flush=True)       # before the guard has written anything: what comes is measured, see the report
+    else: ok(r == "BLUERETRO", f"{n}: {last}", l)
+    c.untouched(n)
+
+def itself(v):
+    """a crash or hang that is left alone: does the chip restart by itself, without the power?"""
+    for kind, stage in ((1, 2), (2, 2), (1, 9), (2, 9)):
+        c = Chip(v)
+        if stage == 2: c.orders(stage=2, kind=kind)
+        else: c.orders(CRASH if kind == 1 else HANG)
+        t = time.time(); r, l = c.power(wait=45, past=("STAGE", "PANIC")); print(f"left alone: kind {kind} stage {stage}: {r} after {time.time() - t:.0f} s", re.findall(r"rst:[^\r\n]*", l), flush=True)
+
+def damaged(v):
+    c = kept(v); c.f[DOOR + 0x20000] ^= 1; c.first = bytes(c.f); r, l = c.power(); ok(r == "BLUERETRO", f"{v} damaged Door: {r}", l)
+    c = kept(v); c.f[FULL + 0x20000] ^= 1; r, l = c.power(); ok(r == "DOOR" and "why 7" in l, f"{v} damaged full: {r}", l); ends_well(c, f"{v} damaged full", 7)
+    c = kept(v); c.f[FULL + 0x8000:FULL + 0x138000] = b"\xff" * 0x130000; r, l = c.power(); ok(r == "DOOR", f"{v} cut-off full: {r}", l)
+    c = Chip(v, full=False); c.orders(KEEP); r, l = c.power(); ok("##DONE DOOR 1" in l, f"{v} keep without a full one", l); c.orders(); seq(c, f"{v} keep without", ["BLUERETRO"])
+
+def gate(v):
+    for who, c in (("DOOR", Chip(v)), ("FULL", kept(v))):
+        c.orders(GATE); r, l = c.power(wait=170); low = FULL if who == "DOOR" else 0x308000
+        # ESP-IDF's own updater aims at the slot after the Door: the Door's working place, but forbidden for the full firmware
+        n = 2 + (0x310000 - low) // 4096
+        ok(r == who and f"##OPENED {n} chip 0" in l and f"##OTA {int(who == 'DOOR')}" in l, f"{v} gate {who}: {r}", l); c.untouched(f"{v} gate {who}")
+        ok(who == "DOOR" or c.f[FULL:0x308000] == c.first[FULL:0x308000], f"{v} gate {who}: the full firmware's own place changed")
+
+mode, jobs, vs = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+if mode == "look":
+    for v in vs:
+        c = Chip(v); c.orders(); r, l = c.power(wait=15, raw=True); print(v, l[-6000:]); c.f[0xD000:0xF000] = b"\xff" * 0x2000; print(v, "BLUERETRO ALONE", c.power(wait=8, raw=True)[1][-3000:])
+    sys.exit()
+if mode == "probe":
+    for v in vs:
+        c = Chip(v); c.orders(PROBE); t = time.time(); r, l = c.power(wait=200); print(v, r, f"{time.time() - t:.0f} s of real time"); print("\n".join(x for x in l.splitlines() if x.startswith("##")))
+    sys.exit()
+if mode == "alone":                         # BlueRetro by itself, on each part of what makes a chip of revision 1.0: E efuse, D date register, R ROM
+    def alone(v):
+        c = Chip(v); c.f[0xD000:0xF000] = b"\xff" * 0x2000; r, l = c.power(wait=20, raw=True); open(f"/o/alone-{v}.log", "w").write(l)
+        with lock: print(v, r, re.findall(r"Chip rev:[^\x1b\r\n]*|Guru[^\r\n]*|abort[^\r\n]*|assert failed[^\r\n]*|# [^\r\n]* system : \d|Backtrace[^\r\n]*|cpu_start: [^\x1b\r\n]* mode", l)[:8], flush=True)
+    with ThreadPoolExecutor(jobs) as p: list(p.map(alone, vs))
+    sys.exit()
+work = []
+for i, v in enumerate(vs):
+    work += [(first, v), (life, v), (damaged, v), (rollback, v), (updated, v)]
+    if mode == "full":
+        work += [(foreign, v), (gate, v), (lambda v: cuts(Chip(v), NOTHING, f"{v} first start", 2, [1, 0]), v), (lambda v: cuts(Chip(v), KEEP, f"{v} first start and keep", 7, [1, 3]), v)]
+        work += [(lambda v, t=t, n=n: cuts(kept(v), t, f"{v} {n}", 7, [1, int(t != NOTHING)]), v) for t, n in ((NOTHING, "a kept start"), (CONFIRM, "confirm"), (ASK, "ask"), (BACK, "back"))]
+        work += [(lambda v, k=k, s=s, b=b: broken(v, k, s, b), v) for k in (1, 2) for s in (1, 2, 3, 9) for b in (False, True) if b or s != 3]
+t = time.time()
+def safe(w):
+    try: w[0](w[1])
+    except Exception as e: ok(False, f"{w}: {type(e).__name__} {e}")
+with ThreadPoolExecutor(jobs) as p: list(p.map(safe, work))
+print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - t:.0f} s"); sys.exit(bool(fails))

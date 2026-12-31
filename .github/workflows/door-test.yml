@@ -1,0 +1,28 @@
+name: door tests
+on:
+  push:
+    branches: [test-ble]
+permissions:
+  contents: read
+jobs:
+  door:
+    name: "${{ matrix.test }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ["door v1.8.3 wifi"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Room for the build container
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc; df -h / | tail -1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/door-ccache
+          key: ccache-${{ github.run_id }}-${{ strategy.job-index }}
+          restore-keys: ccache-
+      - name: Get ESP-IDF
+        run: docker pull -q "$(cat door-test/idf.txt)"
+      - name: Build and test
+        run: bash door-test/run.sh build doorbuild -- ${{ matrix.test }}

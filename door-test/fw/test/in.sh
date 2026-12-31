@@ -1,7 +1,7 @@
 # inside the container: in.sh host|red|build|look|short|full ...    /t = fw (read only), /z = release zips (read only), /o = results
 # SOURCE_DATE_EPOCH: one build time for all, so that the same source gives the same bytes
 set -o pipefail; . $IDF_PATH/export.sh > /dev/null 2>&1; export SOURCE_DATE_EPOCH=1798675200; what=$1; shift; W=/work/bledoor; mkdir -p $W
-host() { gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -I/t/components/aedoor -o /tmp/tc /t/test/host/test_core.c $1 && (time /tmp/tc /t/test/tables/v13.bin /t/test/tables/v12.bin /tmp/real/*.bin) 2>&1 | grep -v "^user\|^sys\|^$" | cut -c1-200; }
+host() { gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -I/t/components/aedoor -o /tmp/tc /t/test/host/test_core.c $1 && (time /tmp/tc /t/test/tables/v13.table /t/test/tables/v12.table /tmp/real/*.bin) 2>&1 | grep -v "^user\|^sys\|^$" | cut -c1-200; }
 real() { mkdir -p /tmp/real; python3 -c '
 import glob, zipfile
 W = ("BlueRetro_hw1_saturn.bin", "BlueRetro_saturn.bin", "BlueRetro_saturn_external.bin", "BlueRetro_saturn_spiffs.bin")
@@ -38,7 +38,7 @@ twobuild) mkdir -p $W/fw $W/t /o/two; cp -r /t/components /t/testone $W/fw/; cd 
 rev) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o python3 -u /t/test/qemu/rev.py "$@";;
 two) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o KEYS=$W/keys python3 -u /t/test/one/two.py;;
 one) cd /tmp; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/rehearse/one.py;;
-full) for w in ${1:-rh one}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /t/components /t/rehearse $W/fw/; cp -r /src/fit/firmware/. $D/; mkdir -p $D/managed_components; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D      # the full firmware from its public source, with the component
+fullfw) for w in ${1:-rh one}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /t/components /t/rehearse $W/fw/; cp -r /src/fit/firmware/. $D/; mkdir -p $D/managed_components; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D      # the full firmware from its public source, with the component
     python3 /src/fit/image/mkcfg.py /src/saturnet/upstream/saturnet_071/red.h main/net/aw_mchip_cfg.h; cp /src/door-test/home020/firmware/main/net/aw_self_keys.h main/net/; echo 0.1.2 > version.txt
     x=""; [ $w = rh ] && x="rehearse $W/fw/rehearse/rh_app"; python3 /t/test/one/full.py $D $W/fw/components $x || exit 1
     idf.py -B build -D SDKCONFIG=build/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > cfg.log 2>&1 || { tail -30 cfg.log; exit 1; }

@@ -74,7 +74,7 @@ jobs:
           key: ccache-c-${{ github.run_id }}
           restore-keys: ccache-c-
       - name: The full firmware
-        run: bash door-test/run.sh build full
+        run: bash door-test/run.sh build fullfw
       - name: Sizes and hashes
         run: bash door-test/run.sh pack
       - uses: actions/cache/save@v4

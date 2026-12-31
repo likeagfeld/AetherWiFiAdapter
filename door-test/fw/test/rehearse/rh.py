@@ -55,7 +55,8 @@ def well(c, name): h = [w for w in homes(c) if w != NEVER]; ok(h and h[-1] == 0,
 def hook(c, name, who=None, shorts=3):
     """the way home by hand: three short power-ons, whatever runs, then on. Short: off 2 s after the chooser started something (a person needs less
     than the 10 s after which that program says it is well; the emulated chip can need longer than that until it shows who it is)"""
-    for i in range(shorts): want(c, "STARTED", f"{name}, short start {i + 1}", short=True, more=2)
+    n = 0                                               # starts the chooser counted: a Door that gives up after six starts restarts the chip once by itself, so home can come one switch earlier, never later
+    for i in range(shorts): n += want(c, ("STARTED", "HOME") if n >= 3 else "STARTED", f"{name}, short start {i + 1}", short=True, more=2).count("##CHOOSER go")
     want(c, "HOME", f"{name}, the next one"); want(c, "HOME", f"{name}, and it stays"); ok(c.f[0xD000:0xE000] == c.first[0xD000:0xE000], f"{name}: entry")
 
 if "home" in STEPS:

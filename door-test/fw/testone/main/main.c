@@ -50,10 +50,10 @@ static void update(uint32_t size)
 }
 static void scan(void)
 {
-    static uint8_t junk[4096]; uint32_t from = 1, n = 0;
+    static uint8_t junk[4096]; uint32_t from = 1, n = 0;           /* in the table's sector its last bytes: behind them ESP-IDF itself lets anybody write (partition_target.c) */
 
     for (uint32_t a = 0; a <= 0x400000; a += 0x1000) {
-        int open = a < 0x400000 && (esp_flash_write(NULL, junk, a + 0xFFC, 4) == ESP_OK || esp_flash_erase_region(NULL, a, 0x1000) == ESP_OK);
+        int open = a < 0x400000 && (esp_flash_write(NULL, junk, a + (a == 0x8000 ? 0xBFC : 0xFFC), 4) == ESP_OK || esp_flash_erase_region(NULL, a, 0x1000) == ESP_OK);
         if (open && from == 1) from = a;
         if (!open && from != 1) { printf("##OPEN %x-%x\n", (unsigned)from, (unsigned)a); from = 1; n++; }
     }

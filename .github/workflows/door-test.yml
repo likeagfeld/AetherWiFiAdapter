@@ -4,6 +4,10 @@ on:
     branches: [test-ble]
 permissions:
   contents: read
+# a new push ends the run before it (its last job still deletes what it built)
+concurrency:
+  group: door-tests-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     name: "build: Door, chooser, BlueRetro, stand-ins"

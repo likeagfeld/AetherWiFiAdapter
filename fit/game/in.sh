@@ -20,7 +20,7 @@ for v in 0.2.0 0.2.0-measuring; do echo $v > ver.txt; idf.py reconfigure > cfg.l
 python3 -c '
 b = bytearray(open("/t/img/flash.bin", "rb").read()); m = open("/t/img/0.2.0-measuring.bin", "rb").read(); b[0x1F0000:0x1F0000 + len(m)] = m
 for f in ("/t/img/flash.bin", "/tmp/f1.bin", "/tmp/f2.bin", "/tmp/f3.bin"): open(f, "wb").write(b)'
-cd /tmp; python3 /t/efuse.py; for i in 1 2 3; do cp efuse.bin efuse$i.bin; python3 /t/drive.py $i > d$i.txt 2>&1 & done; wait
+cd /tmp; python3 /t/efuse.py; for i in 1 2 3; do cp efuse.bin efuse$i.bin; (for t in 1 2 3; do cp /t/img/flash.bin f$i.bin; e=0; python3 /t/drive.py $i > d$i.txt 2>&1 || e=$?; [ $e = 77 ] || break; cp ser$i.txt stuck$i-$t.txt; echo "part $i, try $t: the emulator stuck"; done) & done; wait
 r=0; for i in 1 2 3; do echo "== part $i"; cat d$i.txt; ok=$(grep -c " ok  " d$i.txt || true); m=$(echo "x 40 10 14" | cut -d' ' -f$((i + 1))); echo "part $i: $ok checks passed, at least $m wanted"
   [ $ok -ge $m ] && grep -q "DONE, 0 failed" d$i.txt || r=1; done
 grep -aE "Guru|assert" ser1.txt ser2.txt ser3.txt | tail -10 || true; echo "home: exit $r"; exit $r

@@ -7,7 +7,9 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 C = "aether/fw/aefw.c"; K = "aether/fw/aefw_sock.c"; T = "tools/fw_sizes.py"
 FAULTS = [
     ("a secure request is let through while a game runs", C, "if (__atomic_load_n(&fw->game, __ATOMIC_SEQ_CST)) {", "if (0) {"),
-    ("a second secure request starts while one runs", C, "if (__atomic_exchange_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST)) return AEFW_E_BUSY;", "__atomic_store_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST);"),
+    ("a second secure request starts while one runs", C, "if (__atomic_exchange_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST)) return AEFW_E_BUSY;\n    if (__atomic_load_n(&fw->game, __ATOMIC_SEQ_CST)) {", "__atomic_store_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST);\n    if (__atomic_load_n(&fw->game, __ATOMIC_SEQ_CST)) {"),
+    ("one on the kept connection starts while another runs", C, "if (__atomic_exchange_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST)) return AEFW_E_BUSY;\n    game = __atomic_load_n(&fw->game, __ATOMIC_SEQ_CST);", "__atomic_store_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST);\n    game = __atomic_load_n(&fw->game, __ATOMIC_SEQ_CST);"),
+    ("the kept connection is let go under a running request", C, "if (__atomic_exchange_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST)) return AEFW_E_BUSY;\n    if (fw->k.alive) {\n        fw->k.dropped++;", "__atomic_store_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST);\n    if (fw->k.alive) {\n        fw->k.dropped++;"),
     ("a game's start is not told that a request still runs", C, "return running && __atomic_load_n(&fw->tls_active, __ATOMIC_SEQ_CST) ? 1 : 0;", "return 0;"),
     ("the game flag is never set", C, "__atomic_store_n(&fw->game, running ? 1 : 0, __ATOMIC_SEQ_CST);", "(void)running;"),
     ("a stored value is written while a call is up", C, "if (__atomic_load_n(&fw->call, __ATOMIC_SEQ_CST)) { fw->m.nv_refused++; return AEFW_E_BUSY; }", ""),

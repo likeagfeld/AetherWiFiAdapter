@@ -1,17 +1,25 @@
 """In the container: the switches, the fall back to "all off", the measure and the way back to 0.2.0, on the emulated chip."""
-import json, os, signal, socket, subprocess, time, urllib.request
+import json, os, re, signal, socket, subprocess, time, urllib.request
 import sys; PART = sys.argv[1]; PO = 8080 + int(PART); UD = 20099 + int(PART); SER = "/tmp/ser%s.txt" % PART; F = "/tmp/f%s.bin" % PART; T0 = time.time(); fails = []; q = None
 def say(*a): print("%5.0f" % (time.time() - T0), *a, flush=True)
 def OK(c, what): say("ok  " if c else "FAIL", what); c or fails.append(what)
 def ask(p, t=4):
     try: return json.loads(urllib.request.urlopen("http://127.0.0.1:%d" % PO + p, timeout=t).read())
     except (OSError, ValueError): return None
+# This emulator (before its commit 36f94b5df of 2026-11-06) can leave a CPU interrupt line high when its source is routed away. A chip that crashes
+# with its timer's interrupt pending then dies in every next start, at the timer's set-up, by a jump to 0. On silicon the line falls with its source.
+# Exactly that, three times in a row at the end of the log: the part ends with 77 and in.sh begins it anew. Any other crash stays a fault.
+STUCK = r"flash io: dio\s+Guru Meditation Error: Core  0 panic'ed \(InstrFetchProhibited\)[^\n]*\n\s*Core  0 register dump:\s+PC      : 0x00000000"
+def stuck(t): b = t.split("rst:0x")[1:]; return len(b) > 3 and all(re.search(STUCK, x) for x in b[-4:-1])
+def emulator():
+    if stuck(ser()): say("STUCK in the emulator's own fault, not counted: this part begins anew"); off(); os._exit(77)
 def until(f, secs, what):
     e = time.time() + secs
     while time.time() < e:
         r = f()
         if r: return r
         time.sleep(0.5)
+    emulator()
     OK(False, "no end in %d s: %s" % (secs, what)); return None
 def start():
     global q
@@ -25,7 +33,7 @@ def way(w):
 M = "0.2.0-measuring"; start(); j = runs("0.2.0", 0); OK(j and j["slot"] == "ota_0", "0.2.0 in the first place")
 n = boots(); ask("/do?go"); j = runs(M, n); w = ask("/way"); OK(j and j["slot"] == "ota_1" and w["way"] == "off" and w["other"] == "0.2.0", "the measuring image in the second, all off: %s" % w)
 OK(j["tx"] == 1 and j["rx"] == 1 and ask("/do?tos")["tos"] == [0] * 6, "all off: both bundlings on, no packet marked")
-until(lambda: ask("/do?x")["state"] == 2, 40, "confirmed")
+until(lambda: (ask("/do?x") or {}).get("state") == 2, 40, "confirmed")
 if PART == "1":
     for name, tx, rx, tos in (("voice", 1, 1, [192, 0, 192, 192, 0, 192]), ("send1", 0, 1, [0] * 6), ("take1", 1, 0, [0] * 6), ("low", 1, 1, [0] * 6), ("portoff", 1, 1, [0] * 6), ("bg", 1, 1, [0] * 6), ("20mhz", 1, 1, [0] * 6)):
         j, w = way(name); t = ask("/do?tos")["tos"]; OK(w["way"] == name and (j["tx"], j["rx"], t) == (tx, rx, tos), "%s alone: send %d, receive %d, marks %s" % (w["way"], j["tx"], j["rx"], t))
@@ -44,9 +52,9 @@ if PART == "1":
         so.sendto(b"AWD1" + i.to_bytes(4, "big") + bytes(24), ("127.0.0.1", UD)); r = so.recv(64); a.append((int.from_bytes(r[4:8], "big"), int.from_bytes(r[8:12], "big")))
     OK(a[-1] == (19, 17) and a[0] == (0, 1), "counted both ways: 20 meant, the adapter says %d" % a[-1][1])
 def again():                                    # the measuring image once more, all off, confirmed
-    n = boots(); ask("/do?go"); runs(M, n); w = ask("/way"); OK(w and w["way"] == "off", "again: it starts with all off"); until(lambda: ask("/do?x")["state"] == 2, 40, "confirmed")
+    n = boots(); ask("/do?go"); runs(M, n); w = ask("/way"); OK(w and w["way"] == "off", "again: it starts with all off"); until(lambda: (ask("/do?x") or {}).get("state") == 2, 40, "confirmed")
 def home(n, what, secs=60):
-    j = runs("0.2.0", n, secs); OK(j and j["slot"] == "ota_0", what); until(lambda: ask("/do?x")["state"] == 2, 40, "0.2.0 confirmed")
+    j = runs("0.2.0", n, secs); OK(j and j["slot"] == "ota_0", what); until(lambda: (ask("/do?x") or {}).get("state") == 2, 40, "0.2.0 confirmed")
 if PART == "1":
     n = boots(); off(); start(); home(n, "the power was off, in 20 MHz and confirmed: 0.2.0 by itself")
     again(); w = ask("/way"); OK((w["reset"], w["reset_before"]) == (3, 1), "it says how it started, and that the power was off before: %s" % [w["reset"], w["reset_before"]]); n = boots(); ask("/do?crash"); home(n, "it crashed: 0.2.0 by itself")
@@ -65,7 +73,7 @@ if PART == "3":
     home(n, "armed, and the WiFi away for a minute: 0.2.0 by itself", 40)
     again(); ask("/do?way=game9"); n = boots(); ask("/do?crash"); home(n, "armed and crashed: 0.2.0 by itself")
     again(); ask("/do?way=game9"); n = boots(); off(); start(); home(n, "armed and the power off: 0.2.0 by itself"); again()
-n = boots(); r = ask("/do?back=1"); j = runs("0.2.0", n); OK(j and j["slot"] == "ota_0", "one command: 0.2.0 runs again"); until(lambda: ask("/do?x")["state"] == 2, 40, "0.2.0 confirmed")
+n = boots(); r = ask("/do?back=1"); j = runs("0.2.0", n); OK(j and j["slot"] == "ota_0", "one command: 0.2.0 runs again"); until(lambda: (ask("/do?x") or {}).get("state") == 2, 40, "0.2.0 confirmed")
 n = boots(); off(); start(); j = runs("0.2.0", n); OK(j and j["slot"] == "ota_0", "and after a power-on")
 off(); a, b = open(F, "rb").read(), open("/t/img/flash.bin", "rb").read(); OK(a[0x10000:0x1F0000] == b[0x10000:0x1F0000], "the first place was never written")
 say("DONE, %d failed" % len(fails)); [say("  ", f) for f in fails]; os._exit(1 if fails else 0)

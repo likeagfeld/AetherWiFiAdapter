@@ -88,7 +88,8 @@ if part == "a":
     time.sleep(3); power_off(); start(); OK(up("0.1.2") is not None, "power off from the room, power on: the new version")
     # ---- the power goes, and the old one back by itself
     fresh(); offered("again"); k = 0
-    for at_ in (60000, 300000, 700000):
+    size = len(S["files"]["/fw-0.1.2.bin"])
+    for at_ in (size // 8, size * 5 // 8, size * 3 // 4):
         S["slow"] = 0.03; S["sent"] = 0; at("=1"); until(lambda: S["sent"] > at_, 90, "in the middle"); power_off(); k = S["sent"]; S["slow"] = 0; start(); OK(up("0.1.1") is not None, "power off with %d bytes sent: the old version runs" % k); OK(offered("after it") is not None, "and the offer is back")
     ready("after three cuts"); power_off(); start(); OK(up("0.1.2") is not None, "power off instead of the restart: the new version")
     for k in range(3):
@@ -101,7 +102,7 @@ if part == "a":
     # ---- straight online from the first second, a long call, off from the room
     fresh(); offered("again"); ready(); power_off(); start(); up("0.1.2"); dial("straight online at power-on", 1500); time.sleep(45); power_off(); start(); OK(up("0.1.2") is not None, "a long call, power off from the room: the new version stays")
 elif part == "b":
-    fresh(); S["hs"] = 6; ask("/api/self", b"check=1"); until(lambda: ask("/api/self")["looking"], 40, "a look begins"); time.sleep(1.5); dial("in the middle of the short look"); S["hs"] = 0; ask("/do?hang"); OK(offered("after the call") is not None, "looked again after the call")
+    fresh(); S["hs"] = 6; ask("/api/self", b"check=1"); until(lambda: ask("/api/self")["looking"], 40, "a look begins"); time.sleep(1.5); dial("in the middle of the short look"); S["hs"] = 0; ask("/do?hang"); time.sleep(3); OK(at("?") == "%U:0 OK", "a look that a dial broke off found nothing: the next one is due in half an hour"); ask("/api/self", b"check=1"); OK(offered("after the call") is not None, "looked again when it is asked to")
     for w in (0, 0.4, 0.9, 1.6, 2.5, 4):
         time.sleep(3); at("=1"); until(lambda: at("?").startswith("%U:2"), 10, "it runs"); time.sleep(w); dial("%.1f s into an install that was asked for" % w); OK(at("=1") == "ERROR", "in a call: no"); ask("/do?hang"); OK(offered("after it") is not None, "offered again")
     S["slow"] = 0.03; S["sent"] = 0; at("=1"); until(lambda: S["sent"] > 300000, 90, "in the middle"); dial("in the middle of the download"); ask("/do?hang"); S["slow"] = 0; offered("after it")

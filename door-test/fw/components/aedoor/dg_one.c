@@ -4,16 +4,20 @@
  * whole chip, and POST /api/door starts the Door, which has the way back to BlueRetro. */
 #include <stdlib.h>
 #include <string.h>
+#include <sys/lock.h>
 #include "aedoor.h"
 #include "esp_app_desc.h"
 #include "esp_cache.h"
 #include "esp_flash.h"
 #include "esp_http_server.h"
+#include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_private/esp_mmu_map_private.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_mmu_map.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "nvs_flash.h"
 #include "dg_ops.h"
@@ -34,9 +38,11 @@ int aedoor_here(void)
 }
 static int with_buffer(int (*what)(const dg_ops *))
 {
-    uint32_t *b = malloc(DG_SECTOR); int bad = 1;
+    static _lock_t one; uint32_t *b = malloc(DG_SECTOR); int bad = 1;      /* the main task, a dial and the page may ask at once */
 
-    if (b) { dg_lend(b); bad = what(&dg_flash); dg_lend(NULL); free(b); }
+    _lock_acquire(&one);
+    if (b) { dg_lend(b); bad = what(&dg_flash); dg_lend(NULL); }
+    _lock_release(&one); free(b);
     return bad;
 }
 
@@ -57,11 +63,31 @@ esp_err_t __wrap_nvs_flash_erase(void)
     nvs_flash_deinit_partition("nvs");
     return esp_flash_erase_region(NULL, DG_NVS, DG_COUNT - DG_NVS);
 }
-void __real_aw_ota_confirm(void);
-void __wrap_aw_ota_confirm(void)
+/* The full firmware notes only a version on trial as good, once: its page and the WiFi up for 20 s in all, or the Saturn dials (aw_upd.c). Beside the Door every
+ * start is on trial. NOTE_S after the page has started, about 10 s after the power, this one is good without the WiFi too: a router that is off, or a player who switches
+ * off after half a minute, must not look like a firmware that does not start. Not written: the start stays counted, after three the Door comes */
+#define NOTE_S 7
+static volatile int sure;
+static int note(void)
 {
-    if (aedoor_here()) (void)with_buffer(dg_confirm);              /* not written: the start stays counted, after three the Door comes */
-    else if (!dg_here) __real_aw_ota_confirm();
+    int bad = sure ? 0 : with_buffer(dg_confirm);
+
+    if (!bad) sure = 1;
+    return bad;
+}
+int __real_aw_ota_on_trial(void);
+int __wrap_aw_ota_on_trial(void) { return aedoor_here() ? !sure : dg_here ? 0 : __real_aw_ota_on_trial(); }
+int __real_aw_ota_confirm(void);                                    /* 0: noted */
+int __wrap_aw_ota_confirm(void) { return aedoor_here() ? note() : dg_here ? -1 : __real_aw_ota_confirm(); }
+static int64_t page_us;                                             /* when the page started */
+/* from the main task once a second (aedoor_button): it writes the full firmware's own note too. Never while the Saturn is online: a flash write stops the
+ * core of its cable. So it is asked again a second later */
+static void note_late(int online)
+{
+    int64_t t = esp_timer_get_time();
+
+    if (sure || online || !page_us || t - page_us < NOTE_S * 1000000LL || !aedoor_here() || note()) return;
+    ESP_LOGI("aedoor", "this start is good, %d us; %u bytes of this task's stack never used", (int)(esp_timer_get_time() - t), (unsigned)uxTaskGetStackHighWaterMark(NULL));
 }
 
 static void go(void *a) { (void)a; esp_restart(); }
@@ -107,6 +133,7 @@ esp_err_t __wrap_httpd_start(httpd_handle_t *h, const httpd_config_t *c)
     m.max_uri_handlers++;
     e = __real_httpd_start(h, &m);
     if (e == ESP_OK) httpd_register_uri_handler(*h, &u);
+    if (e == ESP_OK && !page_us) page_us = esp_timer_get_time();
     return e;
 }
 
@@ -114,6 +141,7 @@ int aedoor_button(int down, int online)
 {
     static int held = -1; int was = held;                           /* -1: down since the start, or not looked yet */
 
+    note_late(online);
     if (down) { if (held >= 0) held++; return 0; }
     held = 0;
     if (was >= 15 && !online && aedoor_here() && !with_buffer(dg_ask_door)) esp_restart();

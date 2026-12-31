@@ -1,0 +1,62 @@
+ 7484 host
+   90 rh home
+  442 rh times
+   81 rh crash
+   71 rh states
+   72 rh install
+   84 rh life
+    6 rh ota
+  230 rh cuts:0:0-2 cuts:0:3-5 cuts:0:6-8 cuts:0:9-11
+  230 rh cuts:1:0-2 cuts:1:3-5 cuts:1:6-8 cuts:1:9-11
+  330 rh cuts:2:0-2 cuts:2:3-5 cuts:2:6-8 cuts:2:9-11
+  330 rh cuts:3:0-2 cuts:3:3-5 cuts:3:6-8 cuts:3:9-11
+   91 rh real
+    8 rh window
+   19 door v1.8.3 window
+   19 door v25.04 window
+   43 door v1.8.3 wifi
+   65 door v1.8.3 load
+   60 door v1.8.3 button
+   43 door v25.04 wifi
+   65 door v25.04 load
+   60 door v25.04 button
+  500 full 4 v1.8.3
+  500 full 4 v1.8.3@ED
+  500 full 4 v25.04
+    4 keep 4 0 0
+    4 keep 4 0 1
+  180 over v1.8.3 v25.04
+  180 over v1.8.2 v25.04
+  180 over v1.7.3 v1.8.3
+   39 oldbr v1.8.3,v25.04
+   12 rev v1.8.3 v25.04
+   39 oldbr v1.8.2,v25.04 v1.7.3,v25.04
+   39 oldbr v1.6.3,v25.04 v25.04,v25.10-beta
+   39 oldbr v1.8.2,v1.8.3 v1.7.3,v1.8.3
+   65 door v1.9.1 load
+   65 door v24.10 load
+   65 door v25.10-beta load
+   65 door v1.9.2 load
+   65 door v1.8.2 load
+   65 door v1.7.3 load
+   65 door v1.6.3 load
+  500 full 4 v1.8.4
+  500 full 4 v1.9
+  500 full 4 v1.9.1
+  500 full 4 v24.04
+  500 full 4 v24.10
+  500 full 4 v25.01
+  500 full 4 v25.10-beta
+  500 full 4 v1.9.2
+  500 full 4 v1.8.2
+  500 full 4 v1.7.3
+  500 full 4 v1.6.3
+  240 two
+   66 starts user short
+    8 starts user loop call
+   65 starts friend short
+    8 starts friend loop call slots
+   18 starts user before
+   20 starts friend before
+   62 starts user real
+   48 starts friend real

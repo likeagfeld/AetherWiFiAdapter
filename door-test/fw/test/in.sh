@@ -32,7 +32,7 @@ open(sys.argv[1], "w").write("static const struct { char v[12]; unsigned char sh
   cd $W/fw/testapp; cp sdkconfig.defaults $W/r/one-test.defaults; [ -n "${ONLY:-}" ] || one one-test -DAEDOOR_WHO=ONE -DDG_TEST=1
   cd $W/fw/door; cp sdkconfig.defaults $W/r/door-real.defaults; cp sdkconfig.defaults $W/r/door-test.defaults; echo CONFIG_ETH_USE_OPENETH=y >> $W/r/door-test.defaults
   [ -n "${ONLY:-}" ] || one door-test -DAEDOOR_WHO=DOOR -DDG_TEST=1 -DDOOR_TEST=$W/keys/h; one door-real -DAEDOOR_WHO=DOOR; ls -l /o/rh/*.bin;;
-twobuild) mkdir -p $W/fw $W/t /o/two; cp -r /t/components /t/testone /t/rehearse $W/fw/; cd $W/fw/testone      # stands in for the full firmware: one file for both layouts
+twobuild|twobefore) mkdir -p $W/fw $W/t /o/two; cp -r /t/components /t/testone /t/rehearse $W/fw/; [ $what = twobefore ] && cp /t/test/one/before/* $W/fw/components/aedoor/; cd $W/fw/testone      # stands in for the full firmware: one file for both layouts
   idf.py -B $W/t -DSDKCONFIG=$W/t.cfg build > /o/two.log 2>&1 || { grep -B2 -A14 "error\|undefined\|CMake Error" /o/two.log | head -70; exit 1; }; grep -A4 "warning:" /o/two.log | head -20
   cp $W/t/aether-wifi-adapter.bin /o/two/one.bin; cp $W/t/aether-wifi-adapter.elf /o/two/one.elf; cp $W/t/bootloader/bootloader.bin $W/t/partition_table/partition-table.bin /o/two/
   mkdir -p /o/rh; idf.py -B $W/trh -DAEDOOR_REHEARSE=1 -DSDKCONFIG=$W/trh.cfg build > /o/tworh.log 2>&1 || { grep -B2 -A14 "error\|undefined\|CMake Error" /o/tworh.log | head -70; exit 1; }; cp $W/trh/aether-wifi-adapter-one.bin /o/rh/two-rh.bin; ls -l /o/two /o/rh/two-rh.bin;;

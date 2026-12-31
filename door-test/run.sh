@@ -25,5 +25,8 @@ build) idf || exit 1
   done; date -u +%T; docker exec door ccache -s | head -8;;
 pack) mine; files; find "$O" -type f \( -name '*.elf' -o -name '*.map' -o -name '*.log' \) -delete; du -sh "$O";;
 test) for d in firmware full; do [ ! -d "$H/$d" ] || cp "$H/$d"/*.bin "$O/rh/"; done; idf || exit 1; files; echo "== the test: $*"; date -u +%T; docker exec door bash /t/test/in.sh "$@" 2>&1 | tee "$H/test.txt"; r=${PIPESTATUS[0]}
-  date -u +%T; grep -qE '^[1-9][0-9]* checks, 0 failed' "$H/test.txt" || { echo "RED: no line with checks and 0 failed"; exit 1; }; exit "$r";;
+  # fw/test/least.txt: how many checks each test has to make at least. A test that leaves out a part must not end green
+  least=$(sed -n "s/^ *\([0-9][0-9]*\) $*\$/\1/p" fw/test/least.txt); n=$(sed -n 's/^\([0-9][0-9]*\) checks, 0 failed.*/\1/p' "$H/test.txt" | tail -1)
+  date -u +%T; [ -n "$least" ] || { echo "RED: no smallest number of checks is written down for: $*"; exit 1; }
+  [ -n "$n" ] || { echo "RED: no line with checks and 0 failed"; exit 1; }; [ "$n" -ge "$least" ] || { echo "RED: $n checks, at least $least are due"; exit 1; }; echo "$n checks, at least $least were due"; exit "$r";;
 esac

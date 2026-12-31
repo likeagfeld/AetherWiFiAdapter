@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""starts.py friend|user [short] [loop] [call] [slots] [real]: when a start of the full firmware counts as good (dg_one.c), with the stand-in fw/testone. friend: the Door beside a
-BlueRetro release, after three failed starts the Door comes. user: the rehearsal's places and the chooser, after three starts 0.2.0 comes. All seconds count from the power."""
-import sys; WHO, PARTS = sys.argv[1], sys.argv[2:] or ["short", "loop", "call", "slots"]
+"""starts.py friend|user [before] [short] [loop] [call] [slots] [real]: when a start of the full firmware counts as good (dg_one.c), with the stand-in fw/testone. friend: the Door beside a
+BlueRetro release, after three failed starts the Door comes. user: the rehearsal's places and the chooser, after three starts 0.2.0 comes. All seconds count from the power.
+before: the stand-in with the component as it was (test/one/before): green only when exactly the checks fail that have to."""
+import sys; BEFORE = "before" in sys.argv; WHO, TODO, did = sys.argv[1], [a for a in sys.argv[2:] if a != "before"] or ["short", "loop", "call"] + ["slots"] * (sys.argv[1] == "friend"), []       # drive.py has a PARTS of its own
 src = open("/t/test/rehearse/rh.py" if WHO == "user" else "/t/test/one/two.py").read(); sys.argv = ["starts.py", "none"]
 exec(src.split('\nif "home" in STEPS')[0] if WHO == "user" else src.split('\nstep("two slots: settings')[0])
 NO_CONFIRM, NET, ONLINE, NEVER_HOME, CRASH_15, CALL_TO_18 = 1, 16, 256, 1024, 2048, 4096; OFF = NET | NEVER_HOME
@@ -27,17 +28,17 @@ def row(args):
     for i in range(n):
         l = on(c, secs, OFF); r = ran(l); web += re.findall(r"##WEB \d+ at (\d+) ms", l); ok(r == ["FULL"], f"router off, {secs} s, start {i + 1}: {r}, count {[hex(w) for w in words(c)[-6:]]}", l)
         if r != ["FULL"]: break
-    if secs == 25: st = [int(x) for x in re.findall(r"##TIMER STACK (\d+)", l)]; ok(st and st[0] > 500, f"the timer task's stack: {st}", l); print("       the timer task's stack, bytes never used:", st)
+    if secs == 25: st = [int(x) for x in re.findall(r"##STACK (\d+)", l)]; ok(st and st[0] > 1000, f"the main task's stack after the note: {st}", l); print("       the main task's stack after the note, bytes never used:", st)
     print(f"       router off, {secs} s each: {i + 1} starts, the last one {r}, page up at {web[:3]} ms, count {[hex(w) for w in words(c)[-4:]]}", flush=True)
 def real(img, name, secs, n):
     """the real full firmware with the quiet WiFi driver: n starts in a row"""
     c = name[1]; first = ""
     for i in range(n):
-        l = on(c, secs, 0); first = first or l; r = "FULL" if re.search(r"Project name: +aether-wifi-adapter", l) and "##DOOR" not in l else ran(l)[0]; bad = re.findall(r"Guru[^\r\n]*|abort\(\)[^\r\n]*|assert failed[^\r\n]*", l)
+        l = on(c, secs, 0); first = first or l; r = "FULL" if re.search(r"Project name: +aether-wifi-adapter" + ("-one" if WHO == "user" else "") + r"[\r\n\x1b]", l) and "##DOOR" not in l else ran(l)[0]; bad = re.findall(r"Guru[^\r\n]*|abort\(\)[^\r\n]*|assert failed[^\r\n]*", l)
         ok(r == "FULL" and not bad, f"{name[0]}, {secs} s, start {i + 1}: {r} {bad[:1]}", l)
         if r != "FULL" or bad: break
-    print(f"       {name[0]}, {secs} s each: {i + 1} starts, the last one {r}"); print("         ", "\n          ".join(re.sub(r"\x1b\[[\d;]*m", "", x) for x in re.findall(r"[^\r\n]*(?:set-up mode|joining the|this version|firmware in|uploads go|NOT NOTED)[^\r\n]*", first)), flush=True); return l
-if PARTS == ["real"]:
+    print(f"       {name[0]}, {secs} s each: {i + 1} starts, the last one {r}"); print("         ", "\n          ".join(re.sub(r"\x1b\[[\d;]*m", "", x) for x in re.findall(r"[^\r\n]*(?:set-up mode|joining the|this version|this start|firmware in|uploads go|NOT NOTED)[^\r\n]*", first)), flush=True); return l
+if TODO == ["real"]:
     q = open("/o/quiet/" + ("rh" if WHO == "user" else "one") + ".bin", "rb").read()
     if WHO == "friend":
         step("the real full firmware, two slots, on trial after an update: it notes itself, once"); b = bytearray(open("/o/rh/home-0.2.0.bin", "rb").read()); b[0x10000:0x1F0000] = q + b"\xff" * (0x1E0000 - len(q)); b[0x1F0000:0x1F0000 + 0x1E0000] = b[0x10000:0x1F0000]; b[0xD000:0xF000] = entry(1, 0) + b"\xff" * 0x1FE0
@@ -50,18 +51,27 @@ if PARTS == ["real"]:
         c = g.copy(); r = [bool(re.search(r"Project name: +aether-wifi-adapter-one", on(c, 5))) for _ in range(3)] + [ran(on(c, 30))]; print("       three times 5 s, then on:", r); ok(r == [True] * 3 + [["HOME"]], f"three short starts: {r}")
     print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - T0:.0f} s"); os._exit(bool(fails))
 good = ready()
-if "short" in PARTS:
+if "short" in TODO:
+    did.append("short")
     step("the router is off: twenty starts in a row stay in the games")
     with ThreadPoolExecutor(3) as ex: list(ex.map(row, ((12, 20), (15, 20), (25, 20))))
     step("five seconds each: that is the way home"); c = good.copy(); r = [ran(on(c, 5, OFF)) for _ in range(3)] + [ran(on(c, 30, OFF))]; print("      ", r); ok(r == [["FULL"]] * 3 + [["DOOR" if WHO == "friend" else "HOME"]], f"three short starts: {r}")
     step("no page: such a start is not good, however long"); c = good.copy(); r = [ran(on(c, 20, NEVER_HOME)) for _ in range(4)]; print("      ", r); ok(r == [["FULL"]] * 3 + [["DOOR"]], f"no page: {r}")
-if "loop" in PARTS:
+if "loop" in TODO:
+    did.append("loop")
     step("a firmware that crashes 15 s after every start"); c = good.copy(); l = on(c, 75, OFF | CRASH_15); r = ran(l); print("       75 s on:", r, "crashes", l.count("##CRASH"), "count", [hex(w) for w in words(c)[-6:]]); ok(l.count("##CRASH") >= 4 and set(r) == {"FULL"}, f"it starts again and again by itself: {r}", l)
     r = [ran(on(c, 5)) for _ in range(3)] + [ran(on(c, 30))]; print("       three times 5 s, then on:", r); ok(r == [["FULL"]] * 3 + [["DOOR" if WHO == "friend" else "HOME"]], f"out of the loop: {r}")
-if "call" in PARTS:
+if "call" in TODO:
+    did.append("call")
     step("a call is on when the time comes: nothing is written before it ends"); c = good.copy(); n = len(words(c)); l = on(c, 16, OFF | CALL_TO_18); w = words(c); print("       off at 16 s, in the call:", [hex(x) for x in w[n:]]); ok(w[n:] == [0xFFFF0000], f"written during the call, or not counted: {[hex(x) for x in w[n:]]}", l)
     l = on(c, 23, OFF | CALL_TO_18); w = words(c); print("       off at 23 s, after the call:", [hex(x) for x in w[n:]]); ok(w[n + 1:] == [0], f"noted after the call: {[hex(x) for x in w[n:]]}", l)
     step("the firmware itself notes it first, then a call: no second write"); c = good.copy(); n = len(words(c)); l = on(c, 23, NET | ONLINE); ok("##NOTED 0 try 1, now on trial 0" in l and words(c)[n:] == [0], f"count {[hex(x) for x in words(c)[n:]]}", l)
-if "slots" in PARTS and WHO == "friend":
+if "slots" in TODO:
+    did.append("slots")
     step("two slots: there only the firmware itself says so"); c = Two(); size = len(prog); c.orders(2 | OFF, how=size); l = on(c, 25); st = re.findall(r"##ONE runs (\S+) here 0 \(0\) state (\d+)", l); st2 = re.findall(r"##ONE runs (\S+) here 0 \(0\) state (\d+)", on(c, 20, OFF)); print("      ", st, st2); ok(st[-1:] == [("ota_1", "1")] and "##TRIAL 1" in l and st2[-1:] == [("ota_0", "2")], f"on trial for 20 s with its page up, then the slot before: {st} {st2}", l)
+ok(did == TODO and checks[0] > 5, f"every part asked for has run: {did} of {TODO}, {checks[0]} checks")
+if BEFORE:
+    # a start is never noted: three, and the Door comes. The user's adapter has one start on its count from "keep" already, so there the short ones and those without a page end one earlier
+    must = ["router off, 12 s", "router off, 15 s", "router off, 25 s", "the main task's stack", "it starts again and again", "out of the loop", "noted after the call", "count "] + ["three short starts", "no page"] * (WHO == "user")
+    odd = [f for f in fails if not any(f.startswith(m) for m in must)]; miss = [m for m in must if not any(f.startswith(m) for f in fails)]; print("       as it was:", len(fails), "checks failed; expected but good:", miss, "; not expected:", odd); fails[:] = odd + miss
 print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - T0:.0f} s"); os._exit(bool(fails))

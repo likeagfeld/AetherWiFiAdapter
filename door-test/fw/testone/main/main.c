@@ -23,7 +23,7 @@
 unsigned long todo;
 extern int dg_here;
 
-int aw_ota_confirm(void), aw_ota_on_trial(void);        /* firmware.c: a file of its own, as in the full firmware, else the component would not get the calls */
+int aw_ota_confirm(void), aw_ota_on_trial(void), aw_upload_hold(void);        /* firmware.c: a file of its own, as in the full firmware, else the component would not get the calls */
 /* as aw_upd.c does it: only a version on trial is noted as good, and again until it worked */
 static void note(void)
 {
@@ -106,6 +106,11 @@ void app_main(void)
     if (todo & BUTTON) button();
     if (todo & NET) net();
     printf("##DONE FULL 0\n"); fflush(stdout);
-    if ((todo & NET) && !(todo & CRASH_15)) { vTaskDelay(pdMS_TO_TICKS(13000)); printf("##TIMER STACK %u never used\n", (unsigned)uxTaskGetStackHighWaterMark(xTaskGetHandle("esp_timer"))); fflush(stdout); }
-    if (todo & CRASH_15) { vTaskDelay(pdMS_TO_TICKS(15000 - esp_timer_get_time() / 1000)); printf("##CRASH\n"); fflush(stdout); abort(); }
+    if (!(todo & NET)) return;
+    for (int s = 0;; s++) {                                         /* main.c's once a second */
+        aedoor_button(0, aw_upload_hold());
+        if (s == 13) { printf("##STACK %u never used\n", (unsigned)uxTaskGetStackHighWaterMark(NULL)); fflush(stdout); }
+        if ((todo & CRASH_15) && esp_timer_get_time() > 15000000) { printf("##CRASH\n"); fflush(stdout); abort(); }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
 }

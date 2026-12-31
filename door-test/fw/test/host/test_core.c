@@ -239,6 +239,7 @@ static void t_ask(void)
     kept(); on(); dg_confirm(&O); cuts("ask", ASK, 7); OK(dg_ask_door(&O) == 0, "ask");
     cuts("asked start", START, 7);
     OK(on() == 1 && in.why == DG_ASKED && !in.once, "asked for the Door, why %d", in.why); dg_confirm(&O); OK(on() == 2, "then the full one again");
+    kept(); on(); dg_ask_door(&O); OK(dg_confirm(&O) == 0 && on() == 1 && in.why == DG_ASKED, "the start is noted as good after the Door was asked for: the request stays, why %d", in.why); dg_confirm(&O);
 }
 static void t_long(void)
 {

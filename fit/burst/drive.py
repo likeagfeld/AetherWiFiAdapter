@@ -75,7 +75,8 @@ def packet(i):          # what a home's devices say: a service's PTR, SRV and TX
         + nm(me) + struct.pack(">HHIH", 16, 0x8001, 4500, len(txt)) + txt
 for k in (0, 1):
     if not wait("ARMED %d" % k, 60): print("NOT ARMED", k); break
-    for i in range(40): udp(bytes.fromhex("01005e0000fb"), bytes([224, 0, 0, 251]), 5353, 5353, packet(i))
+    for i in range(40):     # one every 4 ms: the emulated Ethernet has room for only a few frames at once and drops the rest
+        udp(bytes.fromhex("01005e0000fb"), bytes([224, 0, 0, 251]), 5353, 5353, packet(i)); time.sleep(0.004)
     t0 = time.time(); seen = {}; at = {}
     while len(at) < 2 and time.time() - t0 < 12:
         for h in NAMES:

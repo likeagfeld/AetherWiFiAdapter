@@ -48,7 +48,7 @@ static esp_err_t in(esp_eth_handle_t h, uint8_t *b, uint32_t n, void *ctx)
 }
 void app_main(void)
 {
-    static const int level[] = { 38700, 30000 };
+    static const int level[] = { 38700, 30000, 22700 };     /* the last: what a real match left free as its play began */
     esp_netif_init(); esp_event_loop_create_default();
     esp_netif_config_t nc = ESP_NETIF_DEFAULT_ETH(); esp_netif_t *n = esp_netif_new(&nc);
     eth_mac_config_t mc = ETH_MAC_DEFAULT_CONFIG(); eth_phy_config_t pc = ETH_PHY_DEFAULT_CONFIG(); pc.autonego_timeout_ms = 100;
@@ -64,7 +64,7 @@ void app_main(void)
     vTaskDelay(pdMS_TO_TICKS(12000));
     void *block = heap_caps_malloc(BLOCK, CAPS);
     printf("QUEUE %d BLOCK %s\n", CONFIG_MDNS_ACTION_QUEUE_LEN, block ? "held" : "REFUSED");
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < 3; k++) {
         while (heap_caps_get_free_size(CAPS) > (size_t)level[k] + 1000) if (!heap_caps_malloc(1000, CAPS)) break;
         frames = refused = other = other_size = 0; least = heap_caps_get_free_size(CAPS); armed = 1;
         printf("ARMED %d free %u largest %u\n", k, (unsigned)least, (unsigned)heap_caps_get_largest_free_block(CAPS));

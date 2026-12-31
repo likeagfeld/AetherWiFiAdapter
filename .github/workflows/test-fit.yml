@@ -7,45 +7,69 @@ permissions:
 env:
   IDF: espressif/idf@sha256:aa17bee083eb2dddc80b9e42303da1b37c2339cec539fcb38ebf32c5c3e5cafe
 jobs:
+  pick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      solo: ${{ steps.p.outputs.solo }}
+      host: ${{ steps.p.outputs.host }}
+      emu: ${{ steps.p.outputs.emu }}
+      game: ${{ steps.p.outputs.game }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: p
+        run: python3 -I fit/pick.py | tee -a "$GITHUB_OUTPUT"
   image:
+    needs: pick
+    if: contains(fromJSON(needs.pick.outputs.solo), 'image')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none -e SOURCE_DATE_EPOCH=1798718892 -v "$PWD:/src:ro" "$IDF" bash /src/fit/image/in.sh
   burst:
+    needs: pick
+    if: contains(fromJSON(needs.pick.outputs.solo), 'burst')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none --init -v "$PWD:/src:ro" "$IDF" bash /src/fit/burst/in.sh
   host:
+    needs: pick
+    if: needs.pick.outputs.host != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [tests, self, help, core, layer]
+        part: ${{ fromJSON(needs.pick.outputs.host) }}
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none --init -v "$PWD:/src:ro" python:3.12 bash /src/fit/host/in.sh ${{ matrix.part }}
   emu:
+    needs: pick
+    if: needs.pick.outputs.emu != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [names, up, self, offer a, offer b, offer c]
+        part: ${{ fromJSON(needs.pick.outputs.emu) }}
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none --init -v "$PWD:/src:ro" "$IDF" bash /src/fit/emu/in.sh ${{ matrix.part }}
   game:
+    needs: pick
+    if: needs.pick.outputs.game != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [image, home]
+        part: ${{ fromJSON(needs.pick.outputs.game) }}
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none --init -e SOURCE_DATE_EPOCH=1798718892 -v "$PWD:/src:ro" "$IDF" bash /src/fit/game/in.sh ${{ matrix.part }}

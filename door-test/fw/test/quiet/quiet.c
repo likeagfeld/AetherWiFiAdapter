@@ -6,10 +6,15 @@
 #include "driver/gpio.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
+#include "esp_intr_alloc.h"
 #include "esp_netif.h"
+#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "soc/dport_reg.h"
+#include "soc/interrupts.h"
+#include "soc/timer_group_reg.h"
 /* from the full firmware (aw_net.h) */
 bool aw_httpd_running(void);
 bool aw_wifi_ready(void);
@@ -25,9 +30,28 @@ static void look(void *p)
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), aw_wifi_mode(), aw_wifi_ready() ? " ready" : "", page ? "up" : "not yet");
     fflush(stdout);
 }
-/* the emulated chip's pin 0 reads low: a button held from the first second on, which with two slots means "forget the WiFi and restart". Not pressed, then */
+/* Two places where the emulated chip is not like a real one. A debugger can put both back.
+ * Pin 0 reads low: a button held from the first second on, which with two slots means "forget the WiFi and restart". Not pressed, then.
+ * The emulator's interrupt matrix only notes a new connection and does not carry the level along (its esp32_intc.c, esp32_intmatrix_write). When the program
+ * restarts, the old timer goes on and its alarm is high while ESP-IDF's start disconnects every source: the CPU's line stays high with nothing connected to it,
+ * and the next owner of that line is called before it is ready. A line without a source is low, so that is put right here */
+volatile int quiet_button = 1, quiet_lines = 1;
 int __real_gpio_get_level(gpio_num_t n);
-int __wrap_gpio_get_level(gpio_num_t n) { return n == GPIO_NUM_0 ? 1 : __real_gpio_get_level(n); }
+int __wrap_gpio_get_level(gpio_num_t n) { return n == GPIO_NUM_0 ? quiet_button : __real_gpio_get_level(n); }
+esp_err_t __real_esp_timer_impl_init(intr_handler_t h);
+esp_err_t __wrap_esp_timer_impl_init(intr_handler_t h)
+{
+    uint32_t high; volatile uint32_t *map = (volatile uint32_t *)DPORT_PRO_MAC_INTR_MAP_REG;
+
+    __asm__ volatile("rsr.interrupt %0" : "=a"(high));
+    for (int n = 0, i; quiet_lines && n < 32; n++) {
+        for (i = 0; i < ETS_MAX_INTR_SOURCE && map[i] != n; i++) { }
+        if (!(high >> n & 1) || i < ETS_MAX_INTR_SOURCE || (REG_READ(TIMG_INT_ST_TIMERS_REG(0)) & 8)) continue;
+        esp_rom_route_intr_matrix(0, ETS_TG0_LACT_LEVEL_INTR_SOURCE, n); REG_WRITE(TIMG_INT_CLR_TIMERS_REG(0), 0);      /* the emulator passes the timer's level on again: low */
+        esp_rom_route_intr_matrix(0, ETS_TG0_LACT_LEVEL_INTR_SOURCE, ETS_INVALID_INUM);
+    }
+    return __real_esp_timer_impl_init(h);
+}
 static wifi_mode_t mode;
 esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t *c)
 {

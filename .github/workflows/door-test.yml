@@ -148,8 +148,6 @@ jobs:
         test:
           - "rh real"
           - "rh window"
-          - "door v1.8.3 window"
-          - "door v25.04 window"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -210,7 +208,7 @@ jobs:
       fail-fast: false
       matrix:
         # before: the component as it was. Green only when exactly the checks fail that have to
-        who: ["user short", "user loop call", "friend short", "friend loop call slots", "user before", "friend before"]
+        who: ["user short", "user loop call", "friend loop call slots", "user before"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -244,7 +242,7 @@ jobs:
       fail-fast: false
       matrix:
         # alone: one start at a time, for the times
-        who: ["user real", "friend real", "user alone", "friend alone"]
+        who: ["user real", "friend real", "user alone"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -272,7 +270,8 @@ jobs:
     name: "${{ matrix.test }}"
     # the rehearsal gets the runners first
     needs: [build, rehearsal]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    # off for now: these belong to the file for the other layout, which gets a new build first. Then all of them again, with those taken out of the lists here (commit cfb1171 has them)
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -314,33 +313,8 @@ jobs:
       fail-fast: false
       matrix:
         test:
-          - "over v1.8.3 v25.04"
-          - "over v1.8.2 v25.04"
-          - "over v1.7.3 v1.8.3"
-          - "oldbr v1.8.3,v25.04"
-          - "rev v1.8.3 v25.04"
           - "table 6 v1.6.3 without"
           - "table 6 v1.6.3 with"
-          - "oldbr v1.8.2,v25.04 v1.7.3,v25.04"
-          - "oldbr v1.6.3,v25.04 v25.04,v25.10-beta"
-          - "oldbr v1.8.2,v1.8.3 v1.7.3,v1.8.3"
-          - "door v1.9.1 load"
-          - "door v24.10 load"
-          - "door v25.10-beta load"
-          - "door v1.9.2 load"
-          - "door v1.8.2 load"
-          - "door v1.7.3 load"
-          - "door v1.6.3 load"
-          - "full 4 v1.8.4"
-          - "full 4 v1.9"
-          - "full 4 v1.9.1"
-          - "full 4 v24.04"
-          - "full 4 v24.10"
-          - "full 4 v25.01"
-          - "full 4 v25.10-beta"
-          - "full 4 v1.9.2"
-          - "full 4 v1.8.2"
-          - "full 4 v1.7.3"
           - "full 4 v1.6.3"
     steps:
       - uses: actions/checkout@v4

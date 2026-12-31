@@ -1,3 +1,5 @@
+Test only. Do not install.
+
 # Aether WiFi Adapter
 
 Experimental firmware that turns a store-bought BlueRetro Sega Saturn controller adapter (an ESP32 on a pad plug)

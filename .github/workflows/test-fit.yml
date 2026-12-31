@@ -1,0 +1,15 @@
+name: test-fit
+on:
+  push:
+    branches: [test-fit]
+permissions:
+  contents: read
+env:
+  IDF: espressif/idf@sha256:aa17bee083eb2dddc80b9e42303da1b37c2339cec539fcb38ebf32c5c3e5cafe
+jobs:
+  burst:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm --network none --init -v "$PWD:/src:ro" "$IDF" bash /src/fit/burst/in.sh

@@ -1200,6 +1200,11 @@ static int ls_io_rtt(void *ctx, int src, uint16_t *at, uint16_t *ms, double *whe
     *at = (uint8_t)(*at + 1);
     return 1;
 }
+int p2_core_ls_rtt(p2_core_t *c, int src, uint16_t *at, uint16_t *ms)
+{
+    double when;
+    return ls_io_rtt(c, src, at, ms, &when);
+}
 static void ls_io_console(void *ctx, const uint8_t *d, size_t n)   /* Server._ls_to_saturn, h:15866 */
 {
     p2_core_t *c = (p2_core_t *)ctx;
@@ -1312,6 +1317,38 @@ static void ls_report(p2_core_t *c)
     if (first) put_s(o, end, ", none now");
     say(c, t);
 }
+static const char *mode_name(int m)             /* DELAY_MODES, h:476 */
+{
+    static const char *const T[] = { "adaptive", "fixed", "breaks", "edge" };
+    return m >= 0 && m < 4 ? T[m] : "?";
+}
+/* The delay's changes in the helper's words (h:7732, h:8616), one line a second at the most: a break can bring one a run. */
+static void ls_delay_say(p2_core_t *c, int own, int32_t from, int32_t to, int32_t frame)
+{
+    char t[200], *o = t;
+    const char *end = t + sizeof t - 1;
+    int any = 0;
+    if (c->ls_delay_said && c->now - c->ls_delay_said < 1000000u) { c->ls_delay_more++; return; }
+    c->ls_delay_said = c->now ? c->now : 1;
+    o = put_s(o, end, own ? "lockstep: our delay " : "lockstep: input delay ");
+    if (from >= 0) { o = put_n(o, end, (uint32_t)from); o = put_s(o, end, " -> "); }
+    o = put_n(o, end, (uint32_t)to);
+    o = put_s(o, end, own ? " frames after frame " : " frames at frame ");
+    o = put_n(o, end, frame < 0 ? 0u : (uint32_t)frame);
+    for (int s = 0; !own && s < c->ls.c.nsrc; s++) {
+        int k = p2_ls_ask_runs(&c->ls, s);
+        if (k < 0) continue;
+        o = put_s(o, end, any ? ", " : " (asks: ");
+        o = put_s(o, end, s < c->ls.c.seats ? "seat " : "watcher ");
+        o = put_n(o, end, (uint32_t)(s < c->ls.c.seats ? s + 1 : s - c->ls.c.seats + 1));
+        o = put_s(o, end, " ");
+        o = put_n(o, end, (uint32_t)k);
+        any = 1;
+    }
+    if (any) o = put_s(o, end, ")");
+    if (c->ls_delay_more) { o = put_s(o, end, "; changes before it without a line: "); put_n(o, end, c->ls_delay_more); c->ls_delay_more = 0; }
+    say(c, t);
+}
 static void ls_io_event(void *ctx, int ev, int32_t a, int32_t b, int32_t d)
 {
     p2_core_t *c = (p2_core_t *)ctx;
@@ -1353,6 +1390,15 @@ static void ls_io_event(void *ctx, int ev, int32_t a, int32_t b, int32_t d)
         if (n) p2_rooms_game_news(&c->rooms, c->now, t, n);
         break; }
     case P2_LS_EV_DROP_LINE: c->stats.ls_later++; break;
+    case P2_LS_EV_DELAY: ls_delay_say(c, 0, a, b, d); break;
+    case P2_LS_EV_PP_DELAY: if (!c->ls.host) ls_delay_say(c, 1, a, b, d); break;        /* the host's own has a line as every seat's */
+    case P2_LS_EV_MODE: {               /* h:8509 */
+        char t[96], *o = t;
+        const char *end = t + sizeof t - 1;
+        o = put_s(o, end, "lockstep: input delay mode "); o = put_s(o, end, mode_name(a)); o = put_s(o, end, " -> ");
+        o = put_s(o, end, mode_name(b)); o = put_s(o, end, " at frame "); put_n(o, end, d < 0 ? 0u : (uint32_t)d);
+        say(c, t);
+        break; }
     case P2_LS_EV_PP_DROPPED: c->stats.ls_edge_dropped++; say(c, "lockstep: dropped a D_LS_EDGE"); break;
     case P2_LS_EV_PP_SEAT: case P2_LS_EV_PP_VIA: {      /* h:7812, h:7721 */
         char t[96], *o = t;
@@ -1389,6 +1435,16 @@ static void ls_begin_say(p2_core_t *c, int host)
     c->ls_sid = c->ls.c.sid; c->ls_game = c->ls.c.game; c->ls_reload_sent = 0;
     c->ls_dmode = c->ls.c.dmode;
     say(c, host ? "lockstep: the room's game begins, we host it" : "lockstep: the room's game begins, START from its host");
+    {
+        char t[120], *o = t;
+        const char *end = t + sizeof t - 1;
+        c->ls_delay_said = 0; c->ls_delay_more = 0;
+        o = put_s(o, end, c->ls.c.src < c->ls.c.seats ? "lockstep: seat " : "lockstep: source ");
+        o = put_n(o, end, c->ls.c.src + 1u); o = put_s(o, end, " of "); o = put_n(o, end, c->ls.c.seats);
+        o = put_s(o, end, ", delay "); o = put_n(o, end, c->ls.c.delay);
+        o = put_s(o, end, ", input delay mode "); put_s(o, end, mode_name(c->ls.pp ? P2_DM_EDGE : c->ls.c.dmode));
+        say(c, t);
+    }
     if (c->ls.pp) say(c, "lockstep: every helper decides its own seat's pads; no host bundles");
     if (!host && c->ls_save && c->ls_save == c->my_save && c->my_save_has) {    /* one buffer: now the host's save's */
         c->my_save_has = 0; c->stats.save_given_up++;

@@ -45,4 +45,10 @@ edit("components/aw_core/aw_portal.c", [
     ('\\"rssi\\":%d,\\"ap\\"', '\\"rssi\\":%d,\\"bssid\\":\\"%s\\",\\"channel\\":%d,\\"ap\\"'),
     ("s->rssi, ap, helper,", 's->rssi, s->bssid ? s->bssid : "", s->channel, ap, helper,')])
 edit("main/web/index.html", [('" (fair)":" (weak)"):"-");', '" (fair)":" (weak)")+(s.bssid?", access point "+s.bssid+", channel "+s.channel:""):"-");')])
+# a text that just fits its place (a WiFi name of 32 characters, a helper address of 63), and that name whole into the driver
+GET = "void aw_store_get_str(const char *key, char *out, size_t cap)\n"
+edit("main/net/aw_store.c", [(GET + "{\n    size_t n = get_blob(key, out, cap - 1);\n\n    out[n] = 0;\n}\n", part("main/net/aw_store.c", GET, "\nbool aw_store_get_admin"))])
+edit("main/net/aw_wifi.c", [
+    ("    char ssid[33], pass[65];\n", part("main/net/aw_wifi.c", "    char ssid[33] = \"\"", "\n    esp_netif_init();")),
+    ("        strlcpy((char *)sta.sta.ssid, ssid, sizeof(sta.sta.ssid));\n", part("main/net/aw_wifi.c", "        _Static_assert(sizeof(ssid)", "        strlcpy((char *)sta.sta.password"))])
 print("apply_wifi.py: the access point's choice of this tree joined")

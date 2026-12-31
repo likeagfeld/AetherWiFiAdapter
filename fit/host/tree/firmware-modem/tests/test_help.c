@@ -32,7 +32,8 @@ static int in_n;
 static char https_url[400], https_agent[200];
 #define STUN_IP 0xC6336407u     /* 198.51.100.7, a made-up STUN server; it answers that we are 203.0.113.9:20011 */
 static int stun_asked;
-static int no_send = -1;
+static int no_send = -1, word_at_once;
+static void word_now(const uint8_t *d, size_t n);
 /* the board (aw_live): what it was sent, and how it answers: 0 not at all, 1 by its rule (another token: "T", else
  * "K"), 2 always "T". With AW_BOARD=<port> it is the real server on 127.0.0.1. */
 #define BOARD_IP 0xCB000005u
@@ -52,6 +53,7 @@ static int f_send(void *c, uint32_t ip, uint16_t port, const uint8_t *d, size_t 
         return 0;
     }
     if (n > 4 && d[4] == no_send) { errno = 12; return -1; }      /* the WiFi driver has no room: this kind is refused */
+    if (word_at_once) word_now(d, n);
     sent++; sent_bytes += (int)n; sent_ip = ip; sent_port = port;
     if (port == 8792 && ip == BOARD_IP) {
         const char *w = NULL;
@@ -221,6 +223,7 @@ static void turn(void)
     if (strlen(seen) + n < sizeof seen) { memcpy(seen + strlen(seen) + 0, o, n); }
 }
 static void wait_ms(int ms) { while (ms-- > 0) turn(); }
+static void word_now(const uint8_t *d, size_t n) { static uint8_t f[400]; if (n > 16 && n < 300 && (d[4] == 12 || d[4] == 13 || d[4] == 25)) { memcpy(f + 42, d, n); aw_help_left(&H, f, n + 42); } }
 static void type(const char *l) { for (; *l; l++) aw_modem_rx(&M, now, (uint8_t)*l); wait_ms(4); }
 static void begin(int keep, const char *mm_url, size_t ls_bytes)
 {
@@ -473,6 +476,10 @@ static uint32_t cn = 0x01020300u;
         OUT(25); wait_ms(50); LEFT(25, 42, cn); (void)un(cx); OK(H.word_over[0] == 1 && H.word_over[1] == 0 && H.word_most >= 50 && H.word_most < 90);
         OUT(25); for (int i = 0; i < 250; i++) { wait_ms(1); (void)un(cx); } LEFT(25, 42, cn); (void)un(cx);     /* over a given-up round: still one wait */
         OK(H.word_over[0] == 2 && H.word_over[1] == 1 && H.word_most >= 250);
+        /* a wait for the driver, not for our next question: its word at once, we ask 5 s later; and its word while we still hand over */
+        H.word_over[0] = H.word_over[1] = H.word_most = 0; OUT(25); LEFT(25, 42, cn); wait_ms(5000); (void)un(cx); OK(H.word_most < 40 && H.word_over[0] == 0);
+        word_at_once = 1; for (int i = 0; i < 5; i++) { wait_ms(100); OUT(25); (void)un(cx); } word_at_once = 0; OK(H.word_most < 40 && H.word_over[0] == 0 && un(cx) == 0);
+        printf("test_help: the driver's word: over 40 ms %lu, longest %lu ms\n", (unsigned long)H.word_over[0], (unsigned long)H.word_most);
         force_game = g0; wait_ms(5); }
       force_game = 0; wait_ms(5); OK(H.game == 0);
       n = (int)H.list_gap_ms; wait_ms(20000); OUT(15); OK(H.list_gap_ms == (uint32_t)n); }

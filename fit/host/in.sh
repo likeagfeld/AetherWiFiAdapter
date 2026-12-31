@@ -1,5 +1,5 @@
 #!/bin/bash
-# inside python:3.12 (gcc is in it), the repository at /src. in.sh tests|self|help|core: the host tests, or one group of planted faults
+# inside python:3.12 (gcc is in it), the repository at /src. in.sh tests|self|help|core|layer: the host tests, or one group of planted faults
 set -uo pipefail
 R=/work/tree; mkdir -p /work; cp -r /src/fit/host/tree $R; cd $R; M=$R/firmware-modem; AEL=$R/saturnet/helper/link; T=/tmp/t; mkdir -p $T; export AEL PYTHONDONTWRITEBYTECODE=1
 # the images are built on an older firmware's source: run-pc.sh takes it out of git
@@ -19,6 +19,8 @@ tests) BASE_REV=$(cat /tmp/base) UPSTREAM=/src/saturnet/upstream sh $M/tests/run
 self) python3 -I $M/tests/mutate_self.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(sed -n "s/^mutate_self: \([0-9]*\),.*/\1/p" /tmp/m.txt); [ "${n:-0}" -ge 63 ] || bad=1;;
 help) objects; python3 -I $M/tests/mutate_help.py $T | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(grep -cE "^ *(38|34|[4-9][0-9]) faults planted, 0 not caught" /tmp/m.txt); [ $n = 2 ] || bad=1;;
 core) python3 $R/firmware/tests/mutate.py | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(sed -n "s/^mutants: \([0-9]*\) tried.*/\1/p" /tmp/m.txt); [ "${n:-0}" -ge 59 ] || bad=1;;
+layer) cd $R/saturnet; sh tests/run_fw.sh 2>&1 | tee /tmp/l.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; grep -q "^FW HOST TESTS: PASS" /tmp/l.txt || bad=1
+  python3 tests/fw/mutate_fw.py | tee /tmp/m.txt; [ ${PIPESTATUS[0]} = 0 ] || bad=1; n=$(sed -n "s/^FW MUTATIONS: \([0-9]*\) of.*/\1/p" /tmp/m.txt); [ "${n:-0}" -ge 29 ] || bad=1;;
 *) echo "no such part: $1"; bad=1;;
 esac
 echo "$1: exit $bad"; exit $bad

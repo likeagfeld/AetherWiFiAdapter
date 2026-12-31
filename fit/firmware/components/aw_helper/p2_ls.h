@@ -108,6 +108,7 @@ enum {
     P2_LS_EV_PP_SEAT,           /* host of a Per player game: a seat's delay (a: source, b: to, c: from frame) */
     P2_LS_EV_PP_IDLE,           /* ... seat a is an idle pad from frame b on: it said its last words */
     P2_LS_EV_PP_VIA,            /* ... it passes source b's pads on to the helper of source a from now on */
+    P2_LS_EV_MODE,              /* host: the room's delay mode (a: from, b: to, P2_DM_; c: at frame) */
     P2_LS_EV_STORE_SPARE        /* our console has caught up: the piece lent holds no row (c: its rows), and
                                    p2_ls_store_less gives it back. Once a piece */
 };
@@ -175,6 +176,7 @@ typedef struct {
     void (*leave)(p2_ls_t *ls, int src, const uint8_t *body, size_t n);         /* a seat's END (h:6875) */
     void (*stopping)(p2_ls_t *ls);                              /* before each look at a stop (h:7032) */
     int32_t (*ports)(p2_ls_t *ls);                              /* relay.ports changed: the frame, or P2_LS_NONE */
+    void (*fig)(const p2_ls_t *ls, int s, int *n, int *ask_ms); /* source s: its delay in runs and what its path asks for, -1: not known */
 } p2_ls_pp_ops_t;
 
 typedef struct p2_ls_cfg {
@@ -386,6 +388,16 @@ void p2_ls_store_add(p2_ls_t *ls, int32_t frame, const uint8_t *row);
  * helper's last path (NULL: none; make: the oldest gives way). */
 double p2_ls_up_rate(p2_ls_t *ls, double rate);
 int p2_ls_delay_mode(const p2_ls_t *ls);
+/* What a source's console asks the delay to be, in runs with its margin (host of a bundled game); -1: not known. */
+int p2_ls_ask_runs(p2_ls_t *ls, int src);
+/* The game that runs now, for figures: [0] our seat, [1] another one (the longest of them). A bundled game has one delay, in both. */
+typedef struct {
+    int32_t run;                /* our console's */
+    uint8_t mode, seats, src, host;     /* P2_DM_; our source; we host */
+    int16_t n[2], ask_ms[2];    /* the delay in runs; what the line asks for, with its margin. -1: not known here */
+    uint32_t naks;              /* bundles sent to our console again because it said it had not got them: how often */
+} p2_ls_fig_t;
+int p2_ls_fig(const p2_ls_t *ls, p2_ls_fig_t *out);     /* 0: no game runs */
 void p2_ls_seat_left(p2_ls_t *ls, int src, int why, int news);
 void p2_ls_seat_news(p2_ls_t *ls, int src, int news);
 struct p2_ls_path *p2_ls_path(p2_ls_t *ls, const uint8_t *hid, int make);

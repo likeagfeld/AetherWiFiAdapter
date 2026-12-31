@@ -28,6 +28,7 @@ edit("main/Kconfig.projbuild", [(
     "    default n\n    depends on AW_MODEM\n\n"
     "config AW_LIVE_PORT\n    int \"The Aether page's who-is-playing board takes datagrams on this port (0: nothing is reported)\"\n    default 0\n    depends on AW_MODEM_HELPER\n\n"
     "config AW_LIVE_HOST\n    string \"The host of that board\"\n    default \"aetheronline.duckdns.org\"\n    depends on AW_MODEM_HELPER\n\n"
+    "config AW_LEG\n    bool \"In a game the router is asked once a second: our WiFi's own round trip\"\n    default y\n    depends on AW_MODEM_HELPER\n\n"
     "config AW_HEAPWATCH\n    bool \"Measuring images only: the free memory's low point, looked at after every allocation\"\n    default n\n    depends on AW_MODEM_HELPER && HEAP_USE_HOOKS\n\n"
     "config AW_MM_KEEP\n    bool \"The matchmaker's connection is left standing and may carry questions in a game\"\n    default n\n    depends on AW_MODEM_HELPER && MBEDTLS_DYNAMIC_BUFFER\n\n"
     "config AW_SELF\n    bool \"The firmware looks for its own next version (aw_self.h)\"\n    default n\n    depends on AW_MODEM\n\n"

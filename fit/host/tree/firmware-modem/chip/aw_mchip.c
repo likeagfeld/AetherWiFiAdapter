@@ -49,6 +49,14 @@
 #include "lwip/dns.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
+#if CONFIG_AW_LEG
+#include "lwip/icmp.h"
+#include "lwip/ip.h"
+#include "lwip/netif.h"
+#include "lwip/pbuf.h"
+#include "lwip/raw.h"
+#include "lwip/tcpip.h"
+#endif
 #include "aw_mchip_cfg.h" /* written by the build from SATURNET's red.h: AW_MCHIP_STUN_HOST, _ASK_HEAD, _ASK_TAIL, _AGENT */
 
 static const char *TAG = "aw_mchip";
@@ -112,13 +120,17 @@ const aw_wire_t *aw_mchip_wire(void) { return &aw_mchip_w; }
 
 /* The port core's own: after each acknowledge, so that no answer waits for it. The page only reads (one word at a time). */
 static DRAM_ATTR aw_wire_ans_t answers;
-static volatile uint8_t answers_new;
+static volatile uint8_t answers_new, lengths_new;
 static DRAM_ATTR aw_wire_len_t lengths;
 void IRAM_ATTR aw_mchip_answered(uint32_t seen, uint32_t now)
 {
     if (answers_new) {
         answers_new = 0;
         memset(&answers, 0, sizeof(answers));
+        memset(&lengths, 0, sizeof(lengths));
+    }
+    if (lengths_new) {                  /* a game begins: its frames alone */
+        lengths_new = 0;
         memset(&lengths, 0, sizeof(lengths));
     }
     aw_wire_answered(&answers, now - seen);
@@ -170,6 +182,83 @@ static void live_take(void)
     if (a != 0) {
         memcpy(help.cfg.live_ip, &a, 4);
         help.cfg.live_port = CONFIG_AW_LIVE_PORT;
+    }
+}
+#endif
+#if CONFIG_AW_LEG
+/* Our WiFi alone: while a game runs the router is asked once a second (an echo request of 32 bytes) and its answer timed, all on the
+ * network stack's own task, so that the helper's turn is no part of it. Nothing waits for it, and a full mailbox leaves that second out. */
+#define LEG_MS 1000u
+#define LEG_NONE 0xFFFFFFFFu
+static struct raw_pcb *leg_pcb;
+static uint16_t leg_seq;                            /* the stack's task's, as leg_us */
+static int64_t leg_us;
+static volatile uint32_t leg_back = LEG_NONE;       /* the answer's time in us, from the stack's task to the helper's */
+static volatile uint8_t leg_open;                   /* one has left and has no answer yet */
+static uint32_t leg_ms;
+static u8_t leg_came(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *from)
+{
+    uint8_t d[72];
+    u16_t n = pbuf_copy_partial(p, d, sizeof(d), 0);
+
+    (void)arg; (void)pcb; (void)from;
+    if (!aw_fig_echo_is(d, n, leg_seq)) {
+        return 0;                                   /* not ours: the stack goes on with it */
+    }
+    if (leg_open) {
+        leg_back = (uint32_t)(esp_timer_get_time() - leg_us);
+        leg_open = 0;
+    }
+    pbuf_free(p);
+    return 1;
+}
+static void leg_ask(void *arg)
+{
+    struct pbuf *p;
+    ip_addr_t to;
+
+    (void)arg;
+    if (netif_default == NULL || ip4_addr_isany_val(*netif_ip4_gw(netif_default))) {
+        return;
+    }
+    if (leg_pcb == NULL) {
+        leg_pcb = raw_new(IP_PROTO_ICMP);
+        if (leg_pcb == NULL) {
+            return;
+        }
+        raw_recv(leg_pcb, leg_came, NULL);
+        (void)raw_bind(leg_pcb, IP_ADDR_ANY);
+    }
+    p = pbuf_alloc(PBUF_IP, AW_FIG_ECHO, PBUF_RAM);
+    if (p == NULL) {
+        return;
+    }
+    aw_fig_echo(p->payload, ++leg_seq);
+    ip_addr_copy_from_ip4(to, *netif_ip4_gw(netif_default));
+    leg_us = esp_timer_get_time();
+    leg_open = 1;
+    if (raw_sendto(leg_pcb, p, &to) != ERR_OK) {
+        leg_open = 0;
+    }
+    pbuf_free(p);
+}
+static void leg_step(void)
+{
+    if (leg_back != LEG_NONE) {
+        if (help.fig_on) {
+            aw_fig_ms(&help.fig.router, (leg_back + 500u) / 1000u);
+        }
+        leg_back = LEG_NONE;
+    }
+    if (help.fig_on && ms_now - leg_ms >= LEG_MS) {
+        if (leg_open) {
+            help.fig.router.lost++;                 /* a second without an answer */
+            leg_open = 0;
+        }
+        leg_ms = ms_now;
+        (void)tcpip_try_callback(leg_ask, NULL);
+    } else if (!help.fig_on) {
+        leg_open = 0;
     }
 }
 #endif
@@ -415,7 +504,7 @@ static void p_send(void *c, const uint8_t ip[4], uint16_t port, const uint8_t *d
 {
     (void)c;
     if (udp >= 0 && n > 0) {
-        (void)aefw_sock_send(udp, ip_of(ip), port, d, (size_t)n);
+        (void)(port == AW_CALL_STUN_PORT ? aefw_sock_send : aefw_sock_send_first)(udp, ip_of(ip), port, d, (size_t)n);     /* the game's bytes first */
     }
 }
 static int p_recv(void *c, uint8_t *buf, int cap)
@@ -542,7 +631,7 @@ void aw_mchip_tick(void)
 #if CONFIG_AW_MODEM_HELPER
     static uint8_t held;
     static uint32_t secs;
-    char t[260];
+    char t[AW_WIRE_CUTS_TEXT];
 
     if (help.ls_lent != 0) {
         uint32_t fr = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT), big = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
@@ -550,6 +639,7 @@ void aw_mchip_tick(void)
         if (!held) {
             held = 1;
             secs = 0;
+            lengths_new = 1;
             games_seen++;
             game_free = fr;
             game_big = big;
@@ -561,6 +651,9 @@ void aw_mchip_tick(void)
         }
     } else if (held) {
         held = 0;                       /* and when its block is back */
+        if (aw_wire_cuts(t, sizeof(t), &lengths, per_ms / 1000u)) {
+            ESP_LOGI(TAG, "frames of game %lu: given up %lu%s", (unsigned long)games_seen, (unsigned long)lengths.cuts, t);
+        }
     } else {
         return;
     }
@@ -654,6 +747,9 @@ static void net_task(void *arg)
         live_take();
 #endif
         aw_help_step(&help, (uint64_t)esp_timer_get_time());
+#if CONFIG_AW_LEG
+        leg_step();
+#endif
 #ifdef P2_CTL
         press_take();
 #endif
@@ -860,7 +956,7 @@ esp_err_t aw_mchip_get(httpd_req_t *req)
 #endif
         esp_wifi_get_ps(&ps);           /* asked of the driver: aw_wifi.c switches power save off, and a series of pings counts only if it is */
         esp_wifi_get_channel(&chan, &second);
-        k += snprintf(t + k, sizeof(t) - (size_t)k, ",\"wifi\":{\"ps\":%d,\"channel\":%u},\"stacks\":{", (int)ps, chan);
+        k += snprintf(t + k, sizeof(t) - (size_t)k, ",\"wifi\":{\"ps\":%d,\"channel\":%u,\"second\":%d},\"stacks\":{", (int)ps, chan, (int)second);
         k += stacks_text(t + k, sizeof(t) - 3 - (size_t)k);
         snprintf(t + k, sizeof(t) - (size_t)k, "}}");
         httpd_resp_set_type(req, "application/json");
@@ -903,7 +999,20 @@ esp_err_t aw_mchip_get(httpd_req_t *req)
                     t[0] = 0;
                 }
             }
-            snprintf(t + k, sizeof(t) - (size_t)k, "]}}");
+            snprintf(t + k, sizeof(t) - (size_t)k, "]},\"figs\":");
+            if (httpd_resp_send_chunk(req, t, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
+                return ESP_FAIL;
+            }
+            k = (int)aw_fig_text(&help.fig, t, sizeof(t) - 2u);
+            if (k == 0) {
+                k = snprintf(t, sizeof(t), "null");
+            }
+            if (httpd_resp_send_chunk(req, t, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
+                return ESP_FAIL;
+            }
+            k = aw_wire_cuts(t, sizeof(t) - 2u, &lengths, per_ms / 1000u);      /* where the console gave frames up */
+            t[k] = '}';
+            t[k + 1] = 0;
 #if CONFIG_AW_HEAPWATCH
             t[strlen(t) - 1] = 0;
             if (httpd_resp_send_chunk(req, t, HTTPD_RESP_USE_STRLEN) != ESP_OK) {

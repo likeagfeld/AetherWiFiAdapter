@@ -2,16 +2,19 @@
  * Aether WiFi Adapter, Part 2: the platform layer on a PC, with real sockets over loopback: the UDP socket code
  * that also runs on the adapter (aefw_sock.c), the request with a caller's buffer against a small web server in
  * this program, the stored values, and the helper task's turn on a painted stack. */
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "at.h"
 #include "aefw.h"
 #include "aefw_host.h"
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -124,6 +127,69 @@ static void test_udp_over_loopback(void)
     aefw_sock_close(peer);
     aefw_free(fw); aefw_host_close(&h);
     CHECK(aefw_sock_open(my_port) >= 0);                        /* the port was given back */
+}
+
+/* ---------------------------------------------------------------- which datagrams leave first */
+int __real_setsockopt(int fd, int level, int name, const void *v, socklen_t n);
+int __wrap_setsockopt(int fd, int level, int name, const void *v, socklen_t n);
+static int refuse, tos_calls;
+int __wrap_setsockopt(int fd, int level, int name, const void *v, socklen_t n)
+{
+    if (level == IPPROTO_IP && name == IP_TOS) { tos_calls++; if (refuse) { errno = ENOPROTOOPT; return -1; } }
+    return __real_setsockopt(fd, level, name, v, n);
+}
+/* the next datagram as it came over the wire: its mark, -1 none came; its first and last byte in *a, *z */
+static int mark_of(int fd, uint8_t *a, uint8_t *z)
+{
+    uint8_t b[600]; char c[64]; struct iovec v = {b, sizeof b}; struct msghdr m;
+    memset(&m, 0, sizeof m); m.msg_iov = &v; m.msg_iovlen = 1; m.msg_control = c; m.msg_controllen = sizeof c;
+    ssize_t n = -1;
+    for (int i = 0; i < 200 && n < 0; i++) { n = recvmsg(fd, &m, MSG_DONTWAIT); if (n < 0) nap_ms(1); }
+    if (n <= 0) return -1;
+    *a = b[0]; *z = b[n - 1];
+    for (struct cmsghdr *h = CMSG_FIRSTHDR(&m); h; h = CMSG_NXTHDR(&m, h)) if (h->cmsg_level == IPPROTO_IP && h->cmsg_type == IP_TOS) return *CMSG_DATA(h);
+    return -2;
+}
+static void test_the_pads_leave_first(void)
+{
+    int to = aefw_sock_open(0), fd = aefw_sock_open(0), fd2 = aefw_sock_open(0), one = 1;
+    uint16_t p = port_of(to); uint8_t d[64], a, z; static const int len[3] = {17, 40, 64};
+    CHECK(to >= 0 && fd >= 0 && fd2 >= 0);
+    CHECK_EQ(__real_setsockopt(to, IPPROTO_IP, IP_RECVTOS, &one, sizeof one), 0);
+    int wrong = 0, marked = 0;
+    for (int l = 0; l < 3; l++) for (int k = 0; k < 256; k++) {       /* every kind there can be: exactly the three that carry pads */
+        memset(d, 0, sizeof d); memcpy(d, "SBL2", 4); d[4] = (uint8_t)k; d[len[l] - 1] = (uint8_t)(k ^ 0x5A);
+        CHECK_EQ(aefw_sock_send(fd, LOOP, p, d, (size_t)len[l]), 0);
+        int m = mark_of(to, &a, &z), want = k == 12 || k == 13 || k == 25 ? 0xC0 : 0;
+        wrong += m != want || a != 'S' || z != (uint8_t)(k ^ 0x5A); marked += m == 0xC0;
+    }
+    CHECK_EQ(wrong, 0); CHECK_EQ(marked, 9);
+    memset(d, 0, sizeof d); d[4] = 12;                          /* not ours: a STUN question, the board's report */
+    CHECK_EQ(aefw_sock_send(fd, LOOP, p, d, 40), 0); CHECK_EQ(mark_of(to, &a, &z), 0);
+    memcpy(d, "SBL2", 4);                                       /* cut short */
+    CHECK_EQ(aefw_sock_send(fd, LOOP, p, d, 5), 0); CHECK_EQ(mark_of(to, &a, &z), 0);
+    CHECK_EQ(aefw_sock_send(fd, LOOP, p, d, 40), 0); CHECK_EQ(mark_of(to, &a, &z), 0xC0);
+    tos_calls = 0;                                              /* a game's stream costs nothing more a datagram */
+    for (int i = 0; i < 50; i++) { aefw_sock_send(fd, LOOP, p, d, 40); CHECK_EQ(mark_of(to, &a, &z), 0xC0); }
+    CHECK_EQ(tos_calls, 0);
+    /* a classic game's bytes have no kind: its caller says so. Two sockets in turn, each its own */
+    for (int i = 0; i < 6; i++) {
+        CHECK_EQ(aefw_sock_send_first(fd2, LOOP, p, (const uint8_t *)"classic", 7), 0); CHECK_EQ(mark_of(to, &a, &z), 0xC0);
+        d[4] = i & 1 ? 12 : 11;
+        CHECK_EQ(aefw_sock_send(fd, LOOP, p, d, 40), 0); CHECK_EQ(mark_of(to, &a, &z), i & 1 ? 0xC0 : 0);
+        CHECK_EQ(aefw_sock_send(fd2, LOOP, p, (const uint8_t *)"stun", 4), 0); CHECK_EQ(mark_of(to, &a, &z), 0);
+    }
+    /* closed after a pad and opened anew under the same number: the new one is not taken for marked */
+    d[4] = 13; aefw_sock_send(fd, LOOP, p, d, 40); CHECK_EQ(mark_of(to, &a, &z), 0xC0);
+    int old = fd; aefw_sock_close(fd); fd = aefw_sock_open(0); CHECK_EQ(fd, old);
+    CHECK_EQ(aefw_sock_send(fd, LOOP, p, d, 40), 0); CHECK_EQ(mark_of(to, &a, &z), 0xC0);
+    /* the mark refused: the datagram leaves all the same, unmarked, and it is tried again with the next */
+    d[4] = 1; aefw_sock_send(fd, LOOP, p, d, 40); CHECK_EQ(mark_of(to, &a, &z), 0);
+    refuse = 1; d[4] = 12;
+    CHECK_EQ(aefw_sock_send(fd, LOOP, p, d, 40), 0); CHECK_EQ(mark_of(to, &a, &z), 0);
+    refuse = 0;
+    CHECK_EQ(aefw_sock_send(fd, LOOP, p, d, 40), 0); CHECK_EQ(mark_of(to, &a, &z), 0xC0);
+    aefw_sock_close(fd); aefw_sock_close(fd2); aefw_sock_close(to);
 }
 
 /* ---------------------------------------------------------------- the request */
@@ -294,6 +360,7 @@ int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
     test_udp_over_loopback();
+    test_the_pads_leave_first();
     test_request_with_a_callers_buffer();
     test_not_a_web_answer();
     test_stored_values_round_trip();

@@ -1207,6 +1207,41 @@ static int delay_mode(const p2_ls_t *ls)       /* h:6265 */
 
 int p2_ls_delay_mode(const p2_ls_t *ls) { return delay_mode(ls); }
 
+int p2_ls_ask_runs(p2_ls_t *ls, int src)
+{
+    int in = ls->host && src >= 0 && src < ls->c.nsrc && (src == ls->c.src || (ls->links_has >> src & 1));
+    if (!in || (!ls->links[src].need && ls->links[src].ask < 0)) return -1;
+    return need_of(ls, &ls->links[src], 1, 0.0);
+}
+
+static int16_t ms_ask(double s) { return (int16_t)(s < 0 ? -1 : s > 30 ? 30000 : (int)(s * 1000 + 0.5)); }
+
+int p2_ls_fig(const p2_ls_t *ls, p2_ls_fig_t *o)
+{
+    if (!ls->on || !ls->active) return 0;
+    o->run = F->run; o->seats = ls->c.seats; o->src = ls->c.src; o->host = ls->host; o->naks = F->naks;
+    o->n[0] = o->n[1] = o->ask_ms[0] = o->ask_ms[1] = -1;
+    if (ls->pp) {
+        o->mode = P2_DM_EDGE;
+        for (int s = 0; s < ls->c.nsrc; s++) {
+            int n = -1, a = -1, k = s != ls->c.src;
+            ls->c.pp->fig(ls, s, &n, &a);
+            if (n > o->n[k]) o->n[k] = (int16_t)n;
+            if (a > o->ask_ms[k]) o->ask_ms[k] = (int16_t)a;
+        }
+        return 1;
+    }
+    o->mode = ls->host ? (uint8_t)delay_mode(ls) : ls->room_dmode;
+    o->n[0] = o->n[1] = (int16_t)(ls->host ? p2_ls_relay_delay_now(R) : ls->has_health ? ls->health_delay : ls->c.delay);
+    o->ask_ms[0] = ms_ask(F->ask < 0 ? -1.0 : F->ask + LS_MARGIN_S);
+    if (ls->host)
+        for (int s = 0; s < ls->c.nsrc; s++) {
+            int16_t a = s != ls->c.src && (ls->links_has >> s & 1) && ls->links[s].ask >= 0 ? ms_ask(ls->links[s].ask + LS_MARGIN_S) : -1;
+            if (a > o->ask_ms[1]) o->ask_ms[1] = a;
+        }
+    return 1;
+}
+
 static int waits_differ(int waits, int asked) { return waits < 0 || asked != waits; }
 
 static void adapt_delay(p2_ls_t *ls, int rate_only)    /* h:7622 */
@@ -1224,6 +1259,7 @@ static void adapt_delay(p2_ls_t *ls, int rate_only)    /* h:7622 */
     }
     mode = delay_mode(ls);
     if (mode != ls->dmode) {
+        ev(ls, P2_LS_EV_MODE, ls->dmode, mode, R->next);
         ls->dmode = (uint8_t)mode;
         ls->lend->on = 0;
         if (mode != P2_DM_FIXED) ls->has_fixed = 0;

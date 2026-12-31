@@ -4,7 +4,7 @@
 layer's host tests (tests/run_fw.sh) must then fail. usage: mutate_fw.py   (run where run_fw.sh runs: Linux, gcc)"""
 import os, shutil, subprocess, sys, tempfile
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-C = "aether/fw/aefw.c"; T = "tools/fw_sizes.py"
+C = "aether/fw/aefw.c"; K = "aether/fw/aefw_sock.c"; T = "tools/fw_sizes.py"
 FAULTS = [
     ("a secure request is let through while a game runs", C, "if (__atomic_load_n(&fw->game, __ATOMIC_SEQ_CST)) {", "if (0) {"),
     ("a second secure request starts while one runs", C, "if (__atomic_exchange_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST)) return AEFW_E_BUSY;", "__atomic_store_n(&fw->tls_active, 1, __ATOMIC_SEQ_CST);"),
@@ -19,6 +19,15 @@ FAULTS = [
     ("a late turn is not counted", C, "if (gap >= AEFW_LATE_US) fw->m.late++;", ""),
     ("the heap is not read while a request runs", C, "if (h.free_now < fw->m.tls_low_free) fw->m.tls_low_free = h.free_now;", ""),
     ("the two powers are not compared", C, "(!memcmp(v, v + P2_DH_LEN, P2_DH_LEN) && !memcmp(v + 2 * P2_DH_LEN, v + 3 * P2_DH_LEN, P2_DH_LEN)) : -1;", "1 : -1;"),
+    ("the host's bundle leaves with all the rest", K, " || d[4] == 13", ""),
+    ("Per player's packets leave with all the rest", K, " || d[4] == 25", ""),
+    ("the room's packets leave first too", K, "(d[4] == 12 ||", "(d[4] == 12 || d[4] == 11 ||"),
+    ("what is not ours is marked by its fifth byte", K, " && !memcmp(d, \"SBL2\", 4)", ""),
+    ("a new socket under an old number is taken for marked", K, "    marked_fd = -1;  ", "    "),
+    ("one socket's mark is taken for the other's", K, "fd != marked_fd || tos != marked", "marked_fd < 0 || tos != marked"),
+    ("a refused mark is taken for set", K, " == 0 ? fd : -1;", " == 0 ? fd : fd;"),
+    ("the mark is set with every packet", K, "fd != marked_fd || tos != marked", "1"),
+    ("a classic game's bytes are not marked", K, "out(fd, ip, port, d, n, FIRST); }", "out(fd, ip, port, d, n, 0); }"),
     ("the size gate lets 90 % + 1 pass", T, "if app_bytes > limit:", "if app_bytes > limit + 1:"),
     ("the size gate lets the static budget + 1 pass", T, "if st > static_max:", "if st > static_max + 1:"),
     ("the size gate passes a map without the sections", T, "if s not in sections: why.append(", "if False: why.append("),

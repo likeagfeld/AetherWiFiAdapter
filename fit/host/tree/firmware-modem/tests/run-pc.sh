@@ -79,6 +79,9 @@ gcc -std=c11 -O1 -g -Wall -Wextra -Werror -I"$M" -I"$M/../firmware-meas" "$M/tes
 # the free memory's true low point
 gcc -std=c11 -O1 -g -Wall -Wextra -Werror "$M/tests/test_low.c" "$T/aw_low.o" -o "$T/test_low.exe" || exit 2
 "$T/test_low.exe" || bad=1
+# a game's figures
+gcc -std=c11 -O1 -g -Wall -Wextra -Werror "$M/tests/test_fig.c" "$T/aw_fig.o" -o "$T/test_fig.exe" || exit 2
+"$T/test_fig.exe" || bad=1
 # the network side's turn (aw_shell) with a stand-in core that has p2_core_leave and p2_core_quiet
 gcc -std=c11 -O1 -g -Wall -Wextra -Werror $DEFS -I"$AEL" -I"$CORE/include" "$M/tests/test_shell.c" "$T/aw_shell.o" "$T/aw_side.o" "$T/aw_door.o" "$T/aw_call.o" "$T/aw_modem.o" "$T/aw_wire.o" "$T/aw_frame.o" "$AEL/ael_con.c" -o "$T/test_shell.exe" || exit 2
 "$T/test_shell.exe" || bad=1
@@ -93,7 +96,7 @@ lib="$CORE/aw_sha256.c $AEL/ael_link.c $AEL/ael_msg.c $AEL/ael_con.c $FWL/aefw.c
 for f in "$P2"/helper/p2/p2_*.c; do lib="$lib $f"; done
 mkdir -p "$T/p2lib"
 (cd "$T/p2lib" && gcc -std=gnu11 -O1 -g -c -I"$P2/helper/p2" -I"$AEL" -I"$CORE/include" -I"$FWL" $lib) || exit 2
-gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror $DEFS -I"$P2/helper/p2" -I"$AEL" -I"$CORE/include" -I"$FWL" "$M/tests/test_help.c" "$T/aw_help.o" "$T/aw_live.o" "$T/aw_shell.o" "$T/aw_side.o" "$T/aw_door.o" "$T/aw_call.o" "$T/aw_modem.o" "$T"/p2lib/*.o -o "$T/test_help.exe" -lm || exit 2
+gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror $DEFS -I"$P2/helper/p2" -I"$AEL" -I"$CORE/include" -I"$FWL" "$M/tests/test_help.c" "$T/aw_help.o" "$T/aw_live.o" "$T/aw_fig.o" "$T/aw_shell.o" "$T/aw_side.o" "$T/aw_door.o" "$T/aw_call.o" "$T/aw_modem.o" "$T"/p2lib/*.o -o "$T/test_help.exe" -lm || exit 2
 "$T/test_help.exe" || bad=1
 # the matchmaker's connection kept (AEFW_KEEP): the layer's rule against a scripted port, the layer's older test with
 # the option on, and the helper at the door again with it (the questions of a game on the standing connection,
@@ -106,8 +109,8 @@ gcc -std=c11 -O1 -g -Wall -Werror -DAEFW_KEEP -I"$FWL" -I"$P2/helper/p2" -I"$SAT
 sed 's/^/with the option on: /' "$T/fw_core_keep.txt"
 mkdir -p "$T/keep"
 gcc -std=c11 -O1 -g -c -DAEFW_KEEP -I"$P2/helper/p2" "$FWL/aefw.c" -o "$T/keep/aefw.o" || exit 2
-gcc -std=c11 -O1 -g -c -Wall -Wextra -Werror -Wconversion -DAEFW_KEEP -I"$AEL" -I"$CORE/include" -I"$P2/helper/p2" -I"$FWL" "$M/aw_help.c" -o "$T/keep/aw_help.o" "$T/aw_live.o" || exit 2
-gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -DAEFW_KEEP $DEFS -I"$P2/helper/p2" -I"$AEL" -I"$CORE/include" -I"$FWL" "$M/tests/test_help.c" "$T/keep/aw_help.o" "$T/aw_live.o" "$T/keep/aefw.o" "$T/aw_shell.o" "$T/aw_side.o" "$T/aw_door.o" "$T/aw_call.o" "$T/aw_modem.o" $(ls "$T"/p2lib/*.o | grep -v '/aefw.o$') -o "$T/test_help_keep.exe" -lm || exit 2
+gcc -std=c11 -O1 -g -c -Wall -Wextra -Werror -Wconversion -DAEFW_KEEP -I"$AEL" -I"$CORE/include" -I"$P2/helper/p2" -I"$FWL" "$M/aw_help.c" -o "$T/keep/aw_help.o" "$T/aw_live.o" "$T/aw_fig.o" || exit 2
+gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -DAEFW_KEEP $DEFS -I"$P2/helper/p2" -I"$AEL" -I"$CORE/include" -I"$FWL" "$M/tests/test_help.c" "$T/keep/aw_help.o" "$T/aw_live.o" "$T/aw_fig.o" "$T/keep/aefw.o" "$T/aw_shell.o" "$T/aw_side.o" "$T/aw_door.o" "$T/aw_call.o" "$T/aw_modem.o" $(ls "$T"/p2lib/*.o | grep -v '/aefw.o$') -o "$T/test_help_keep.exe" -lm || exit 2
 "$T/test_help_keep.exe" > "$T/help_keep.txt" || bad=1
 sed 's/^/with the option on: /' "$T/help_keep.txt"
 echo "not here, on our own PC: test_modem, test_side, test_net, test_ahead and the programs that talk to a real adapter; mutate_self has its own job"

@@ -643,5 +643,17 @@ static int32_t pp_hold(p2_ls_t *ls, int32_t frame)
     return ls->pp->e.horizon;
 }
 
+static void pp_fig(const p2_ls_t *ls, int s, int *n, int *ask_ms)
+{
+    const p2_edge_t *e = &ls->pp->e;
+    double b;
+    int d;
+    if (s >= e->nsrc) return;
+    d = p2_edge_last_delay(e, s);
+    if (d != P2_EDGE_DROP) *n = d;
+    b = s == e->seat ? (e->budget_set ? e->budget : -1.0) : e->budget_in >> s & 1 ? e->budgets[s] : -1.0;
+    if (b >= 0) *ask_ms = b > 30 ? 30000 : (int)(b * 1000 + 0.5);
+}
+
 const p2_ls_pp_ops_t p2_ls_pp_ops = { pp_size, pp_begin, pp_own, pp_edge, pp_tick, pp_watch, pp_behind, pp_over, pp_last_words, pp_hold,
-                                      pp_start, pp_gone, pp_leave, pp_stopping, pp_ports };
+                                      pp_start, pp_gone, pp_leave, pp_stopping, pp_ports, pp_fig };

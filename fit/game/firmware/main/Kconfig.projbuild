@@ -1,0 +1,100 @@
+menu "Aether WiFi Adapter"
+
+config AW_NET
+    bool "WiFi and the management portal"
+    default n
+    help
+        Off: the wire test alone, no radio. On: WiFi set-up, portal and firmware upload, on core 0.
+
+config AW_MEAS
+    bool "Measuring image: memory pages and the helper library (never a release)"
+    default n
+    depends on AW_NET
+
+config AW_MEAS_PAGES
+    bool "The measuring pages, sets and crash record (n: a firmware for players keeps only the platform layer)"
+    default y
+    depends on AW_MEAS
+
+config AW_MODEM
+    bool "The modem side: SATURNET's link on the plug, the modem, classic calls"
+    default n
+    depends on AW_NET
+
+config AW_MODEM_QUEUE_DOWN
+    int "Bytes held toward the console (a power of two)"
+    default 2048
+    depends on AW_MODEM
+
+config AW_MODEM_QUEUE_UP
+    int "Bytes held from the console (a power of two)"
+    default 512
+    depends on AW_MODEM
+
+config AW_MODEM_TITLES
+    int "The helper's tables hold this many titles (0: the wire's most, 278)"
+    default 64
+    depends on AW_MODEM
+
+config AW_MODEM_HELPER
+    bool "The built-in helper answers its number at the modem's door"
+    default y
+    depends on AW_MODEM
+
+config AW_MODEM_STAND
+    bool "Measuring images only: a program on the home network may stand in the console's place"
+    default n
+    depends on AW_MODEM
+
+config AW_LIVE_PORT
+    int "The Aether page's who-is-playing board takes datagrams on this port (0: nothing is reported)"
+    default 0
+    depends on AW_MODEM_HELPER
+
+config AW_LIVE_HOST
+    string "The host of that board"
+    default "aetheronline.duckdns.org"
+    depends on AW_MODEM_HELPER
+
+config AW_LEG
+    bool "In a game the router is asked once a second: our WiFi's own round trip"
+    default y
+    depends on AW_MODEM_HELPER
+
+config AW_HEAPWATCH
+    bool "Measuring images only: the free memory's low point, looked at after every allocation"
+    default n
+    depends on AW_MODEM_HELPER && HEAP_USE_HOOKS
+
+config AW_MM_KEEP
+    bool "The matchmaker's connection is left standing and may carry questions in a game"
+    default n
+    depends on AW_MODEM_HELPER && MBEDTLS_DYNAMIC_BUFFER
+
+config AW_SELF
+    bool "The firmware looks for its own next version (aw_self.h)"
+    default n
+    depends on AW_MODEM
+
+config AW_SELF_URL
+    string "The signed file it looks at"
+    default ""
+    depends on AW_SELF
+
+config AW_PINSET_P1
+    bool "Serve BlueRetro HW1's port-1 GPIO set (the one-plug adapter)"
+    default y
+
+config AW_PINSET_P2
+    bool "Serve BlueRetro HW1's port-2 GPIO set (two-plug boards only)"
+    default n
+
+config AW_LED_GPIO
+    int "Status LED GPIO (-1 = none)"
+    default 17
+
+config AW_BUTTON_GPIO
+    int "Button GPIO, pressed = low (-1 = none)"
+    default 0
+
+endmenu

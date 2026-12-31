@@ -26,6 +26,12 @@ if $CC $CFLAGS -Istubs-ota -I../main/net test_ota.c "$CORE"/*.c -o "$OUT/test_ot
 else
     rc=1
 fi
+# from the form to the WiFi driver: the chip's own files again (stubs-join). NET=<dir> tests another copy of them
+if $CC $CFLAGS -Istubs-join -I"${NET:-../main/net}" -I../main/net test_join.c "$CORE"/*.c -o "$OUT/test_join"; then
+    "$OUT/test_join" || rc=1
+else
+    rc=1
+fi
 python3 test_channel.py || rc=1
 [ $rc -eq 0 ] && echo "HOST TESTS: PASS" || echo "HOST TESTS: FAIL"
 exit $rc

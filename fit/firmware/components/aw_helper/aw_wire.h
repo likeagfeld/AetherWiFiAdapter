@@ -17,6 +17,7 @@
 #ifndef AW_WIRE_H
 #define AW_WIRE_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "aw_frame.h"
 
@@ -67,30 +68,65 @@ static inline __attribute__((always_inline)) void aw_wire_answered(aw_wire_ans_t
 }
 /* How long a console's frame took, first acknowledge to last, in ticks: the longest whole one, the longest it gave up half-way, how many of
  * those. After every acknowledge, as aw_wire_answered. slow, edges: the whole one that was slowest for its length, its time and the clock
- * edges in it: a frame of 8 bytes says as much as one of 16. */
-typedef struct { uint32_t t0, last, on, whole, cut, cuts, slow, edges; } aw_wire_len_t;
+ * edges in it: a frame of 8 bytes says as much as one of 16. Where it gave up: bits, the clock edges so far; at, by whole bytes; at4, right
+ * after the 4th (the header is through); the last ones as they were. bn, be, bt: whole ones in this block, their edges and time; step: that
+ * of the last full block, of the quickest and of the slowest one: a disc's menus wait longer at an edge than its game may, and one average
+ * over both would say neither. */
+#define AW_WIRE_CUT_N 24u
+#define AW_WIRE_LAST_N 8u
+#define AW_WIRE_BLOCK 256u         /* whole frames: about 4 s of a game */
+typedef struct {
+    uint32_t t0, last, on, whole, cut, cuts, slow, edges;
+    uint32_t bits, at4, bn, be, bt;
+    struct { uint32_t t, e; } step[3];
+    uint32_t at[AW_WIRE_CUT_N];
+    struct { uint32_t bits, ticks; } was[AW_WIRE_LAST_N];
+} aw_wire_len_t;
 static inline __attribute__((always_inline)) void aw_wire_length(aw_wire_len_t *l, const aw_wire_t *w, const aw_frame_t *f, uint32_t now)
 {
     if (w->open && w->bits == 1 && !f->n) {
         if (l->on) {
-            l->cuts++;
+            uint32_t b = l->bits / 8u, k = l->cuts++ % AW_WIRE_LAST_N;
+
             if (l->last - l->t0 > l->cut) l->cut = l->last - l->t0;
+            l->at[b < AW_WIRE_CUT_N ? b : AW_WIRE_CUT_N - 1u]++;
+            l->at4 += l->bits == 32u;
+            l->was[k].bits = l->bits;
+            l->was[k].ticks = l->last - l->t0;
         }
         l->t0 = now;
         l->on = 1;
+        l->bits = 0;
     }
     l->last = now;
+    l->bits++;                                  /* all that an edge in the middle of a frame costs more */
     if (!w->open && l->on) {
         l->on = 0;
         uint32_t t = now - l->t0, e = (uint32_t)(f->down[2] > f->up[2] ? f->down[2] : f->up[2]) * 8u + 47u;    /* both stand until the next open */
 
         if (t > l->whole) l->whole = t;
+        l->be += l->bits;
+        l->bt += t < 0xFFFFFFu ? t : 0xFFFFFFu;     /* 70 ms: the sum of a block fits */
+        if (++l->bn == AW_WIRE_BLOCK) {
+            for (uint32_t k = 0; k < 3; k++) {
+                uint64_t a = (uint64_t)l->bt * l->step[k].e, b = (uint64_t)l->step[k].t * l->be;
+
+                if (!k || !l->step[k].e || (k == 1 ? a < b : a > b)) {
+                    l->step[k].t = l->bt;
+                    l->step[k].e = l->be;
+                }
+            }
+            l->bn = l->be = l->bt = 0;
+        }
         if ((uint64_t)t * l->edges >= (uint64_t)l->slow * e) {
             l->slow = t;
             l->edges = e;
         }
     }
 }
+/* ,"edge_ns":[the last block's, the quickest's, the slowest's],"cut_after4":n,"cut_bytes":[by whole bytes],"cut_last":[[bits,us],...] the newest first. Its length; 0, nothing written: no room. */
+#define AW_WIRE_CUTS_TEXT 480u
+int aw_wire_cuts(char *out, size_t cap, const aw_wire_len_t *l, uint32_t ticks_per_us);
 uint32_t aw_wire_ans_mid(const aw_wire_ans_t *a);       /* the middle one, to one step */
 /* 1 while the two lines are this link's: a frame is open, or closed and not yet put to rest. */
 static inline int aw_wire_busy(const aw_wire_t *w) { return w->open || w->loose; }

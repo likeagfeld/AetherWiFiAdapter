@@ -181,6 +181,7 @@ uint32_t aefw_crc32(const uint8_t *p, size_t n);
 /* ---- the UDP socket (aefw_sock.c: BSD sockets, the same code on the PC and on lwIP) */
 int aefw_sock_open(uint16_t port);            /* the socket, or below 0 */
 void aefw_sock_close(int fd);
+int aefw_sock_send_first(int fd, uint32_t ip, uint16_t port, const uint8_t *d, size_t n);  /* the same, before all else on the air: a classic game's bytes. aefw_sock_send does it by itself for the pads of ours */
 int aefw_sock_send(int fd, uint32_t ip, uint16_t port, const uint8_t *d, size_t n);
 int aefw_sock_recv(int fd, uint8_t *buf, size_t cap, uint32_t *ip, uint16_t *port);
 

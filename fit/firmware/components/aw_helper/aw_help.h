@@ -37,6 +37,7 @@
 #include <stdint.h>
 #include "aefw.h"
 #include "p2_core.h"
+#include "aw_fig.h"
 #include "aw_live.h"
 #include "aw_shell.h"
 
@@ -44,6 +45,8 @@
 
 #define AW_HELP_URL_MAX  160u   /* the matchmaker's URL without the question */
 #define AW_HELP_BODY_MAX 1024u  /* its answer (the simulator's shell holds as much) */
+
+#define AW_HELP_FIG_MS 20u      /* the figures are looked at so often in a game */
 
 typedef struct {
     void *ctx;
@@ -127,6 +130,10 @@ typedef struct {
     uint32_t ls_taken, ls_given;                /* blocks taken for a game, given back */
     uint32_t ls_not_yet, ls_none;               /* asks answered "not yet" (a secure request was open); refused */
     uint32_t waits_told;                        /* the game whose waits the log has */
+    aw_fig_t fig;                               /* the last game's figures, or of the one that runs */
+    uint32_t fig_ms, fig_told;
+    uint16_t fig_at;                            /* the partner's round trips taken so far */
+    uint8_t fig_on;
     p2_ls_waits_t waits;                        /* our console's waits in the last game or the one that runs */
     uint32_t save_none;                         /* no memory for a save, or for the place of one */
     uint32_t saves_taken, saves_given;

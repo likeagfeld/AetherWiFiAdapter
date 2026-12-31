@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [tests, self, help, core]
+        part: [tests, self, help, core, layer]
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none --init -v "$PWD:/src:ro" python:3.12 bash /src/fit/host/in.sh ${{ matrix.part }}
@@ -39,3 +39,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none --init -v "$PWD:/src:ro" "$IDF" bash /src/fit/emu/in.sh ${{ matrix.part }}
+  game:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [image, home]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm --network none --init -e SOURCE_DATE_EPOCH=1798718892 -v "$PWD:/src:ro" "$IDF" bash /src/fit/game/in.sh ${{ matrix.part }}

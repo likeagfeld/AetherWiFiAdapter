@@ -56,6 +56,11 @@ config AW_LIVE_HOST
     default "aetheronline.duckdns.org"
     depends on AW_MODEM_HELPER
 
+config AW_LEG
+    bool "In a game the router is asked once a second: our WiFi's own round trip"
+    default y
+    depends on AW_MODEM_HELPER
+
 config AW_HEAPWATCH
     bool "Measuring images only: the free memory's low point, looked at after every allocation"
     default n

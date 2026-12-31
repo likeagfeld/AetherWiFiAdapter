@@ -47,6 +47,9 @@ FAULTS = [
     ("        aw_live_answer(&h->live, d, n);         /* the page's server: none of the core's */\n        return;\n", "        aw_live_answer(&h->live, d, n);\n", ""),
     ("port == h->cfg.live_port && memcmp(a, h->cfg.live_ip, 4) == 0) {", "port == h->cfg.live_port) {", ""),
     ("        live_out(h, t, aw_live_end(&h->live, t, sizeof(t)));\n", "", ""),
+    # how long the driver's word stays away
+    ("        if (h->pads_out == h->pads_left) {\n            h->word_ms =", "        if (0) {\n            h->word_ms =", ""),
+    ("                    word_waited(h, (uint32_t)aefw_now_ms(h->fw));\n", "", ""),
 ]
 LIVE = [        # and in aw_live.c
     ("        memcpy(out + 4, l->token, 16);\n", ""),
@@ -63,7 +66,7 @@ LIVE = [        # and in aw_live.c
 src = open(M + "/aw_help.c", encoding="utf-8").read()
 live_src = open(M + "/aw_live.c", encoding="utf-8").read()
 os.makedirs(T + "/mut", exist_ok=True)
-objs = ["aw_shell.o", "aw_side.o", "aw_door.o", "aw_call.o", "aw_modem.o"]
+objs = ["aw_shell.o", "aw_side.o", "aw_door.o", "aw_call.o", "aw_modem.o", "aw_fig.o"]
 lib = sorted(f for f in os.listdir(T + "/p2lib") if f.endswith(".o"))
 
 

@@ -156,6 +156,8 @@ typedef struct p2_core {
     uint16_t       save_total;           /* Links.save_total */
     struct { uint8_t on, dmode; uint32_t rid; uint64_t t; p2_room_start_t st; } rcfg;   /* Lockstep.rcfg */
     uint8_t        ls_hids[P2_CORE_LS_SRCS][P2_HID];    /* the session's sources, as it began */
+    uint64_t       ls_delay_said;       /* the last line of a delay's change: one a second at the most */
+    uint16_t       ls_delay_more;       /* changes since then that had none */
     uint64_t       ls_said;             /* our hosted game's last report line (ls_report) */
     uint8_t        ls_nsrc, ls_mode, ls_partner, ls_reload_sent, ls_dmode, reset_needed, ls_refuse, in_round;
     uint8_t        ls_go_ack[16], ls_go_ack_len, ls_go_seq;
@@ -239,6 +241,8 @@ void p2_core_sync_edge(p2_core_t *c, int on);
 void p2_core_say_small(p2_core_t *c, int on);
 /* Room for the peers' game lists: one table for all of them (p2_glist.h says what a full table costs). Without
  * this call no peer's list is held, and a peer counts by the disc it announces. */
+/* The next round trip to the helper of source src of the game that runs, in ms; *at as cfg.pp_rtt has it (P2_LS_RTT_ALL at first). 0: none new. */
+int p2_core_ls_rtt(p2_core_t *c, int src, uint16_t *at, uint16_t *ms);
 /* The memory of one lockstep session, lent for good: mem aligned for a double. A room's game whose session
  * needs more than cap bytes does not start here (counted in stats.ls_no_mem). save: room for the host's shared
  * save when we are a seat (P2_LS_SAVE_MAX holds any), or NULL. */

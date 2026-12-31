@@ -2,6 +2,7 @@
  * Based on SATURNET by shurBAYO (Los SaturninoS): controller port 2 link, modem firmware and game patches.
  * SATURNET - Copyright (C) 2026 shurBAYO. This file: Aether WiFi Adapter, 2026.
  * See aw_wire.h. e:N is line N of SATURNET 0.7.1's enlace2.h. */
+#include <stdio.h>
 #include "aw_wire.h"
 #include <string.h>
 
@@ -109,6 +110,43 @@ uint32_t aw_wire_ans_mid(const aw_wire_ans_t *a)
         if (n > half) {
             return k * AW_WIRE_ANS_STEP + AW_WIRE_ANS_STEP / 2u;
         }
+    }
+    return 0;
+}
+
+int aw_wire_cuts(char *out, size_t cap, const aw_wire_len_t *l, uint32_t ticks_per_us)
+{
+    size_t k;
+    uint32_t have = l->cuts < AW_WIRE_LAST_N ? l->cuts : AW_WIRE_LAST_N, top = AW_WIRE_CUT_N;
+    int n = snprintf(out, cap, ",\"edge_ns\":[");
+
+#define AW_MORE(...) do { if (n < 0 || (size_t)n >= cap) goto no; k = (size_t)n; n += snprintf(out + k, cap - k, __VA_ARGS__); } while (0)
+    for (uint32_t i = 0; i < 3; i++) {
+        uint32_t e = l->step[i].e ? l->step[i].e : l->be, t = l->step[i].e ? l->step[i].t : l->bt;      /* no full block yet: what there is */
+
+        AW_MORE("%s%lu", i ? "," : "", (unsigned long)(e ? (uint64_t)t * 1000u / ticks_per_us / e : 0));
+    }
+    AW_MORE("],\"cut_after4\":%lu,\"cut_bytes\":[", (unsigned long)l->at4);
+    while (top > 1 && !l->at[top - 1]) {
+        top--;
+    }
+    for (uint32_t i = 0; i < top; i++) {
+        AW_MORE("%s%lu", i ? "," : "", (unsigned long)l->at[i]);
+    }
+    AW_MORE("],\"cut_last\":[");
+    for (uint32_t i = 0; i < have; i++) {
+        uint32_t j = (l->cuts - 1u - i) % AW_WIRE_LAST_N;
+
+        AW_MORE("%s[%lu,%lu]", i ? "," : "", (unsigned long)l->was[j].bits, (unsigned long)(l->was[j].ticks / ticks_per_us));
+    }
+    AW_MORE("]");
+#undef AW_MORE
+    if ((size_t)n < cap) {
+        return n;
+    }
+no:
+    if (cap) {
+        out[0] = 0;
     }
     return 0;
 }

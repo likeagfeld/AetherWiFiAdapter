@@ -20,3 +20,5 @@
 1 test_portal
 5 test_ota
 1 test_channel
+1 test_fig
+1 test_join

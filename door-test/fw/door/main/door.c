@@ -47,7 +47,7 @@ void app_main(void)
     door_net_start();
     door_web_start();
 #ifdef DG_TEST
-    esp_rom_printf("\n##DOOR UP ok %d why '%s' blueretro '%s' full '%s' kept %d start %d\n", door_seen.ok, door_seen.why, door_seen.blueretro, door_full(), door_kept(), dg_started.why);
+    esp_rom_printf("\n##DOOR UP ok %d why '%s' blueretro '%s' full '%s' kept %d start %d at %d ms\n", door_seen.ok, door_seen.why, door_seen.blueretro, door_full(), door_kept(), dg_started.why, (int)(esp_timer_get_time() / 1000));
 #endif
     for (int s = 1;; s++) {
         for (int i = 0; i < 4; i++) { int now = button(); gpio_set_level(LIGHT, now || i < 2); vTaskDelay(pdMS_TO_TICKS(250)); }

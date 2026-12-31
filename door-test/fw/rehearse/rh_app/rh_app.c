@@ -34,6 +34,7 @@ static void well(void *p)
 #ifdef RH_OTA_TEST
 /* the emulated chip has no Bluetooth: order 20 makes the calls BlueRetro's updater makes (att_cfg.c), with a file that lies ready at DG_FULL */
 #include <stdio.h>
+#include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 /* BlueRetro's own released file crashes in the emulator on the radio's first register, as this one would */
@@ -50,6 +51,7 @@ static void ota(void *p)
     e = esp_ota_begin(to, OTA_SIZE_UNKNOWN, &h); printf("##OTA begin %d\n", e);
     for (uint32_t i = 0; !e && i < o[6]; i += sizeof(b)) {
         uint32_t n = o[6] - i < sizeof(b) ? o[6] - i : sizeof(b);
+        if (i % (sizeof(b) * 256) == 0) printf("##OTA at %lx, %lu ms\n", (unsigned long)i, (unsigned long)(esp_log_timestamp()));
         esp_flash_read(NULL, b, DG_FULL + i, (n + 3) & ~3u); e = esp_ota_write(h, b, n);
     }
     printf("##OTA written %d\n", e);

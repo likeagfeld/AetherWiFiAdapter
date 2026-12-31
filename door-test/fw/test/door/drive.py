@@ -6,8 +6,9 @@ exec(open("/t/test/qemu/run.py").read().split("\nmode, jobs, vs = ")[0])        
 K, T0 = os.environ["KEYS"], time.time(); BUTTON = 9
 one = open(IMG + "/one-test.bin", "rb").read()
 
-def sign(image, key="first", project="aether-wifi-adapter-one", board="hw1-4mb"):
-    v = image[48:80].split(b"\0")[0].decode()
+NAME = "aether-wifi-adapter"
+def sign(image, key="first", project=None, board="hw1-4mb"):
+    project = project or NAME; v = image[48:80].split(b"\0")[0].decode()
     t = f"aether-adapter-channel 1\nversion = {v}\nboard = {board}\nproject = {project}\nsize = {len(image)}\nsha256 = {hashlib.sha256(image).hexdigest()}\nurl = https://10.0.2.2/one.bin\n".encode()
     return t + b"sig = " + subprocess.run(["openssl", "dgst", "-sha256", "-sign", f"{K}/{key}.pem"], input=t, stdout=subprocess.PIPE, check=True).stdout.hex().encode() + b"\n"
 
@@ -67,7 +68,7 @@ def who(q=b"AETHER?1"):
     except OSError: return None
     finally: u.close()
 def step(t):
-    if len(fails) > 6: print("too many failures, stopped"); os._exit(1)
+    if len(fails) > 60: print("too many failures, stopped"); os._exit(1)
     print("%4.0f s  %s" % (time.time() - T0, t), flush=True)
 
 BR = r"# [A-Z][a-z]+(?: \w+)? system : \d"
@@ -100,9 +101,12 @@ if "load" in PARTS:
     r = L.ask("/api/keep", b""); ok(r and not r["ok"], f"keep with nothing there: {r}"); r = L.ask("/api/start", b""); ok(r and not r["ok"], f"start with nothing there: {r}")
     r = L.ask("/api/fetch", b"", head=False); ok(r and r["msg"] == "HTTP 403", f"without our header: {r}")
     step("files that must be refused")
+    old = bytearray(one[:-32]); old[24 + 8 + 256:24 + 8 + 264] = b"\0" * 8; x = 0      # a firmware from before 0.1.2: no mark, everything else right
+    for k in range(0, 8): x ^= one[24 + 8 + 256 + k]
+    old[-1] ^= x; old = bytes(old) + hashlib.sha256(bytes(old)).digest()
     bad = one[:100000] + bytes([one[100000] ^ 1]) + one[100001:]
-    for name, lst, img, cut in (("signed by a stranger", sign(one, key="other"), one, 0), ("the wired layout's", sign(one, project="aether-wifi-adapter"), one, 0), ("another board's", sign(one, board="hw2-4mb"), one, 0), ("list changed", sign(one).replace(b"version = ", b"version = 9"), one, 0),
-                                ("image damaged", sign(one), bad, 0), ("broken off", sign(one), one, 120000), ("no list", b"hello", one, 0)):
+    for name, lst, img, cut in (("signed by a stranger", sign(one, key="other"), one, 0), ("the rehearsal's", sign(one, project="aether-wifi-adapter-one"), one, 0), ("another board's", sign(one, board="hw2-4mb"), one, 0), ("list changed", sign(one).replace(b"version = ", b"version = 9"), one, 0),
+                                ("image damaged", sign(one), bad, 0), ("broken off", sign(one), one, 120000), ("no list", b"hello", one, 0), ("one that cannot live beside BlueRetro", sign(old), old, 0)):
         S.update(list=lst, image=img, cut=cut); j = L.fetch(); ok(j.get("text") and not j.get("full"), f"{name}: {j}"); print("    ", name, "->", j.get("text"))
     S["cut"] = 0; L.off(); c.untouched("refused files"); r, l = c.power(); ok(r == "BLUERETRO", f"after refused files: {r}", l)
     step("power off in the middle of the first install"); c.update(); L = Live(c); L.up(); S.update(list=sign(one), image=one, slow=0.1, sent=0); L.ask("/api/fetch", b""); L.until(lambda: S["sent"] > 100000, 60, "in the middle"); L.off(); S["slow"] = 0
@@ -132,6 +136,12 @@ if "button" in PARTS:
     for o, name in ((10, "a button that is stuck"), (11, "a button held since the start")):
         c.orders(o); L = Live(c); L.up(); time.sleep(32); j = L.ask("/api/state"); L.off(); ok(j and j["kept"] and "rst:" not in L.log[L.log.find("rst:") + 4:], f"{name} does nothing: {j}", L.log); do(c, ASK, "FULL", name + ": ask again")
     c.orders(BUTTON); L = Live(c); L.up(); L.says(BR, 90); L.off(); whole(L, "back by the button"); c.orders(); c.untouched("button"); seq(c, "button stays", ["BLUERETRO"] * 2)
+    for o, bad, text in ((22, None, "revision 3.1"), (23, None, "maker ef"), (0, 0x1000, "starts it")):
+        step(f"refused: {text}"); c = Chip(V, full=False)
+        if bad: c.f[bad + len(parts(V)[0]) - 1] ^= 1; c.first = bytes(c.f)          # the last byte of its own checksum: the chip does not look at it, we do
+        c.orders(o); L = Live(c); j = L.up(); ok(not j.get("ok") and text in j.get("why", ""), f"{text}: {j}", L.log); ok(text in L.log, f"{text}: not in the log"); print("    ", j.get("why"))
+        for path, body in (("/api/fetch", b""), ("/api/signed", sign(one)), ("/api/keep", b""), ("/api/start", b"")): r = L.ask(path, body); ok(r and not r["ok"], f"{text}: {path}: {r}")
+        L.off(); c.untouched(text); ok(c.f[FULL:0x310000] == c.first[FULL:0x310000], f"{text}: something was written"); c.orders(); seq(c, f"{text}: BlueRetro is back", ["BLUERETRO"] * 2)
     step("an adapter we do not know"); c = Chip(V, full=False); c.f[0x10000 + 48] ^= 1; c.first = bytes(c.f); c.orders(); own = bytes(c.f[0x210000:0x310000]); L = Live(c); j = L.up(); ok(not j.get("ok") and j.get("why"), f"refused: {j}"); print("    ", j.get("why"))
     r = L.ask("/api/fetch", b""); ok(r and not r["ok"], "no fetch there"); r = L.ask("/api/signed", sign(one)); ok(r and not r["ok"], "no upload there"); r = L.ask("/api/keep", b""); ok(r and not r["ok"], "no keep there"); L.off(); ok(c.f[0x210000:0x310000] == own, "nothing written there"); c.untouched("unknown")
 print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - T0:.0f} s"); os._exit(bool(fails))

@@ -16,7 +16,7 @@ fails, checks, lock, seen_reset = [], [0], threading.Lock(), []
 def ok(c, what, log=""):
     with lock:
         checks[0] += 1
-        if not c: fails.append(what); print("FAIL", what, "|", re.sub(r"\s+", " ", log)[-600:], flush=True)
+        if not c: fails.append(what); print("FAIL", what, "| our lines:", re.findall(r"##[^\r\n]*|rst:0x\w+[^\r\n]*|Loaded app[^\r\n]*|Guru[^\r\n]*|abort[^\r\n]*", log)[-14:], "| the end:", re.sub(r"\s+", " ", log)[-900:], flush=True)
 
 def parts(v):
     v = v.split("@")[0]
@@ -130,7 +130,7 @@ def first(v):
     seq(c, f"{v} never kept", ["BLUERETRO"] * 2); c.untouched(f"{v} first")
 
 def life(v):
-    c = kept(v); r, l = c.power(); ok(r == "FULL" and "##CPU 1 big a constant" in l and "aether-wifi-adapter-one" in l, f"{v} full: {r}", l)
+    c = kept(v); r, l = c.power(); ok(r == "FULL" and "##CPU 1 big a constant" in l and re.search(r"Project name: +aether-wifi-adapter\s", l), f"{v} full: {r}", l)
     do(c, CONFIRM, "FULL", f"{v} confirm")
     seq(c, f"{v} six quick ones", ["FULL", "FULL", "FULL", "DOOR", "DOOR", "BLUERETRO", "BLUERETRO"]); c.untouched(f"{v} six")
     c.update(); c.orders(KEEP); r, l = c.power(); ok("##DONE DOOR 1" in l, f"{v} second install, keep before the full firmware is there again: {r}", l); c.orders(); seq(c, f"{v} and so not kept", ["BLUERETRO"])

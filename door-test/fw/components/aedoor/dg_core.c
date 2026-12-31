@@ -13,7 +13,12 @@ typedef struct { uint32_t seq; uint8_t label[20]; uint32_t state, crc; } entry; 
 #define WELL  0u
 #define WORDS (DG_SECTOR / 4)
 
+#ifdef AEDOOR_FULL
+static uint32_t *buf;                       /* the full firmware lends it for the moment (dg_one.c) */
+void dg_lend(uint32_t *b) { buf = b; }
+#else
 static uint32_t buf[DG_SECTOR / 4];       /* whole sectors: the running Door pays by the read, not by the byte */
+#endif
 
 static int same(const void *a, const void *b, uint32_t n) { const uint8_t *x = a, *y = b; while (n--) if (*x++ != *y++) return 0; return 1; }
 
@@ -25,9 +30,9 @@ static int put(const dg_ops *f, uint32_t od, uint32_t at, const void *from, uint
 }
 static int blank(const dg_ops *f, uint32_t at)
 {
-    for (uint32_t i = 0; i < DG_SECTOR; i += sizeof buf) {
-        if (f->rd(at + i, buf, sizeof buf)) return 0;
-        for (unsigned k = 0; k < sizeof buf / 4; k++) if (buf[k] != FREE) return 0;
+    for (uint32_t i = 0; i < DG_SECTOR; i += DG_SECTOR) {
+        if (f->rd(at + i, buf, DG_SECTOR)) return 0;
+        for (unsigned k = 0; k < WORDS; k++) if (buf[k] != FREE) return 0;
     }
     return 1;
 }
@@ -61,6 +66,8 @@ static void table_read(const dg_ops *f, uint32_t own, table *t)
     }
     t->known = 0;
 }
+
+int dg_layout(const dg_ops *f) { table t; table_read(f, DG_DOOR, &t); return t.known; }
 
 /* ---- otadata, read the way every bootloader reads it ---- */
 static uint32_t crc(uint32_t v)
@@ -105,7 +112,7 @@ static int count_read(const dg_ops *f, count *c)
     int seen = 0;
     c->next = 0; c->unsure = 0; c->asked = 0; c->full = 0;
     for (uint32_t i = 0; i < WORDS; i++) {
-        if (i == 0 && f->rd(DG_COUNT, buf, sizeof buf)) return 1;
+        if (i == 0 && f->rd(DG_COUNT, buf, DG_SECTOR)) return 1;
         uint32_t w = buf[i];
         if (w == FREE) { seen = 1; continue; }
         if (seen) { c->unsure = c->asked = 0; c->full = 1; c->next = 0; return 0; }  /* an erase that was cut short */
@@ -151,8 +158,8 @@ static dg_go elsewhere(const dg_ops *f, uint32_t own, dg_info *info)
      * Its state word may be anything that still counts: also our own mark, cut short by the power */
     for (uint32_t s = 0x9000; s < end; s += DG_SECTOR) {
         if (f->rd(s, &x, 32)) return DG_GO_DOOR;
-        if (!alive(&x) || x.seq <= seq || f->rd(s, buf, sizeof buf)) continue;
-        a = 1; for (unsigned k = 1; k < sizeof buf / 4; k++) if (k != 6 && k != 7 && buf[k] != FREE) a = 0;
+        if (!alive(&x) || x.seq <= seq || f->rd(s, buf, DG_SECTOR)) continue;
+        a = 1; for (unsigned k = 1; k < WORDS; k++) if (k != 6 && k != 7 && buf[k] != FREE) a = 0;
         if (a) { best = s; seq = x.seq; e[0] = x; }
     }
     return best ? gone(f, best, 0, &e[0], info, DG_GO_BLUERETRO) : DG_GO_DOOR;
@@ -238,8 +245,8 @@ int dg_image_check(const dg_ops *f, uint32_t at, uint32_t limit, const char *nam
         if (limit - o < 8 || f->rd(o, sh, 8)) return 1;
         o += 8; s.at = o; s.to = sh[0]; s.n = sh[1];
         if (s.n % 4 || s.n > limit - o) return 1;
-        for (uint32_t k = 0; k < s.n; k += sizeof buf) {
-            uint32_t n = s.n - k < sizeof buf ? s.n - k : sizeof buf;
+        for (uint32_t k = 0; k < s.n; k += DG_SECTOR) {
+            uint32_t n = s.n - k < DG_SECTOR ? s.n - k : DG_SECTOR;
             if (f->rd(o + k, buf, n)) return 1;
             for (uint32_t j = 0; j < n / 4; j++) x ^= buf[j];
         }
@@ -263,8 +270,9 @@ int dg_image_check(const dg_ops *f, uint32_t at, uint32_t limit, const char *nam
     if (out->end > limit) return 1;
     if (name) {
         uint32_t d[2]; char is[32]; uint32_t n = strlen(name) + 1;
-        if (!entry_ok || !out->drom.n || !out->irom.n || out->drom.n < 0x100 || n > sizeof is) return 1;
+        if (!entry_ok || !out->drom.n || !out->irom.n || out->drom.n < 0x108 || n > sizeof is) return 1;
         if (f->rd(out->drom.at, d, 4) || d[0] != 0xABCD5432u || f->rd(out->drom.at + 48, is, 32) || !same(is, name, n)) return 1;
+        if (same(name, DG_NAME_ONE, sizeof DG_NAME_ONE) && (f->rd(out->drom.at + 256, is, 8) || !same(is, DG_MARK, 8))) return 1;
     }
     return 0;
 }

@@ -66,22 +66,37 @@ static int revision_ok(unsigned r)
 #endif
     return r == 100;                    /* the only one a real adapter has shown */
 }
+static int flash_ok(uint32_t id)
+{
+#ifdef DG_TEST
+    if (id >> 16 == 0xC8) return 1;     /* the emulated one */
+#endif
+    return id >> 16 == 0x5E;            /* the only maker a real adapter has shown */
+}
 void door_look(void)
 {
-    esp_chip_info_t c; uint32_t id = 0; dg_image m; uint8_t is[32], said[32];
+    esp_chip_info_t c; uint32_t id = 0; dg_image m; uint8_t is[32], said[32]; size_t b = 0;
 
     lock = xSemaphoreCreateMutex();
     kept = !dg_started.once;
     full_look();
     esp_chip_info(&c);
+    esp_err_t e = esp_flash_read_id(NULL, &id);
+#ifdef DG_TEST                          /* orders 22 and 23: another chip, another flash */
+    dg_orders o;
+    if (esp_flash_read(NULL, &o, DG_ORDERS, sizeof(o)) == ESP_OK && o.magic == 0x54534554) { if (o.todo == 22) c.revision = 301; if (o.todo == 23) id = 0xEF4016; }
+#endif
 #define NO(...) do { snprintf(door_seen.why, sizeof(door_seen.why), __VA_ARGS__); door_seen.ok = kept; return; } while (0)      /* one that is in use here stays usable */
     if (c.model != CHIP_ESP32 || !revision_ok(c.revision)) NO("its chip (revision %u.%u) has not been tested yet", c.revision / 100u, c.revision % 100u);
-    if (esp_flash_read_id(NULL, &id) != ESP_OK || (id & 0xFF) != 0x16) NO("its memory is not the 4 MB kind");
+    if (e != ESP_OK || (id & 0xFF) != 0x16) NO("its memory is not the 4 MB kind");
+    if (!flash_ok(id)) NO("its memory (maker %02x) has not been tested yet", (unsigned)(id >> 16) & 0xFFu);
     if (dg_image_check(&dg_flash, DG_FACTORY, DG_FACTORY_END, NULL, &m) || digest(DG_FACTORY, m.end - DG_FACTORY - 32, NULL, is) ||
         esp_flash_read(NULL, said, m.end - 32, 32) != ESP_OK || memcmp(is, said, 32)) NO("the BlueRetro on it could not be checked");
     for (size_t i = 0; i < sizeof(br_known) / sizeof(br_known[0]); i++)
-        if (!memcmp(br_known[i].sha, is, 32)) strlcpy(door_seen.blueretro, br_known[i].v, sizeof(door_seen.blueretro));
+        if (!memcmp(br_known[i].sha, is, 32)) { b = i; strlcpy(door_seen.blueretro, br_known[i].v, sizeof(door_seen.blueretro)); }
     if (!door_seen.blueretro[0]) NO("the BlueRetro on it is not one of the official versions we know");
+    /* the program that starts everything, at 0x1000: it has to be the one this version came with (the rehearsal's list names none: there it is our own) */
+    if (br_known[b].boot_n && (digest(0x1000, br_known[b].boot_n, NULL, is) || memcmp(br_known[b].boot, is, 32))) NO("the program that starts it is not the one of this BlueRetro version");
     door_seen.ok = 1;
 }
 const char *door_full(void) { return full; }
@@ -235,7 +250,7 @@ static void fetch_task(void *arg)
         r = aw_self_run(s, &p, &now_, &none_);
         free(s);
     }
-    text = r == AW_SELF_INSTALLED ? "" : r == AW_SELF_FLASH ? "It could not be stored. Try again." : aw_self_text(r);
+    text = r == AW_SELF_INSTALLED ? (full[0] ? "" : "This firmware can't run beside BlueRetro. A newer one is needed.") : r == AW_SELF_FLASH ? "It could not be stored. Try again." : aw_self_text(r);
     f_total = f_have = 0;
     __sync_synchronize();
     fetching = 0;

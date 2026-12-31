@@ -2,10 +2,10 @@
 """rh.py [STEP...]: the rehearsal file on the emulated chip, beside the real 0.2.0 with its own bootloader and table, exactly as they are on the
 user's adapter (slot 1 confirmed, an older firmware in slot 2). Every power-on compares bootloader, table, settings and slot 1 byte for byte."""
 import os, struct, sys, zlib, random
-STEPS = sys.argv[1:] or ["home", "crash", "states", "install", "life", "ota", "real", "cuts"]
+STEPS = sys.argv[1:] or ["home", "times", "crash", "states", "install", "life", "ota", "real", "cuts"]
 sys.argv = ["drive.py", "v1.8.3"]; src = open("/t/test/door/drive.py").read().split("\ndef whole(")[0]
 src = src.replace('open("/t/test/qemu/run.py").read()', 'open("/t/test/qemu/run.py").read().replace("DOOR, FULL, COUNT, ORDERS = 0x110000, 0x1D0000, 0x30E000, 0x3FF000", "DOOR, FULL, COUNT, ORDERS = 0x130000, 0x2A0000, 0x3CE000, 0x3D7000")')
-exec(src); os.environ["IMG"] = IMG
+exec(src); os.environ["IMG"] = IMG; NAME = "aether-wifi-adapter-one"
 R = "/o/rh/"; FLOOR, SLOT2, OD, HOMES, STORE = 0x130000, 0x1F0000, 0x3D0000, 0x3D6000, 0x3D8000
 base = open(R + "home-0.2.0.bin", "rb").read(); chooser = open(R + "chooser-test.bin", "rb").read(); thedoor = open(R + "door-test.bin", "rb").read()
 HOMESAY = r"Project name: +aether-wifi-adapter[\r\n\x1b]"
@@ -27,27 +27,35 @@ class Ad(Chip):
     def same(self, name):
         for a, b, w in ((0, 0x9000, "bootloader, table"), (0x9000, 0xD000, "our settings"), (0xD000, 0xE000, "slot 1's start entry"), (0xF000, FLOOR, "radio data and slot 1")):
             ok(self.f[a:b] == self.first[a:b], f"{name}: {w} CHANGED")
-    def power(self, wait=45, past=(), more=0, real=False):
+    def power(self, wait=45, past=(), more=0, real=False, short=False, off=None):
         """until something says who it is; more: seconds it stays on after that. Returns (who, log)"""
-        before = bytes(self.f[0xE000:0xF000]); open(self.path, "wb").write(self.f)
+        before = bytes(self.f[0xE000:0xF000]); open(self.path, "wb").write(self.f); t0 = time.time(); self.took = {}
         p = subprocess.Popen(["qemu-system-xtensa", "-drive", "file=/tmp/efuse.bin,if=none,format=raw,id=efuse", "-global", "driver=nvram.esp32.efuse,property=drive,value=efuse", "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
             "-nographic", "-machine", "esp32", "-m", "4M", "-global", "driver=esp32.gpio,property=strap_mode,value=0x12", "-drive", f"file={self.path},if=mtd,format=raw", "-nic", "user,model=open_eth"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         log = [""]; threading.Thread(target=lambda: [log.__setitem__(0, log[0] + x.decode("latin-1")) for x in iter(lambda: os.read(p.stdout.fileno(), 4096), b"")], daemon=True).start()
         end, what = time.time() + wait, "silent"
-        while time.time() < end and what == "silent":
-            time.sleep(0.05); m = [(t.start(), k) for k, r in (("HOME", HOMESAY), ("BLUERETRO", BR), ("DOOR", "##DOOR UP"), ("FULL", r"##DONE FULL -?\d+"), ("CUT", "##CUT"), ("STAGE", r"##STAGE \d \w+")) + ((("REAL DOOR", r"Project name: +aether-wifi-adapter-door"), ("REAL FULL", r"Project name: +aether-wifi-adapter-one")) if real else ()) if k not in past for t in [re.search(r, log[0])] if t]
+        while not off and time.time() < end and what == "silent":
+            time.sleep(0.05); m = [(t.start(), k) for k, r in (("HOME", HOMESAY), ("BLUERETRO", BR), ("DOOR", "##DOOR UP"), ("FULL", r"##DONE FULL -?\d+"), ("CUT", "##CUT"), ("STAGE", r"##STAGE \d \w+")) + ((("REAL DOOR", r"Project name: +aether-wifi-adapter-door"), ("REAL FULL", r"Project name: +aether-wifi-adapter-one")) if real else ()) + ((("STARTED", r"##CHOOSER go [12][^\r\n]*\n"),) if short else ()) if k not in past for t in [re.search(r, log[0])] if t]
             if m: what = min(m)[1]
+        if off:                                                     # (what counts from, seconds): the power goes so long after that
+            while time.time() < end:
+                for k, r in (("counted", "##CHOOSER go"), ("program", r"##CHOOSER go[^\r\n]*[\s\S]*?(?:cpu_start: |app_init: |##DOOR UP)")):
+                    if k not in self.took and re.search(r, log[0]): self.took[k] = round(time.time() - t0, 1)
+                if (0 if off[0] == "power" else self.took.get(off[0], 1e9)) + off[1] <= time.time() - t0: break
+                time.sleep(0.02)
         time.sleep(more); p.kill(); p.wait(); self.f = bytearray(open(self.path, "rb").read()); os.unlink(self.path)
         if what == "HOME": self.first = self.first[:0x9000] + bytes(self.f[0x9000:0xD000]) + self.first[0xD000:]        # these are 0.2.0's own to write
         now = bytes(self.f[0xE000:0xF000]); ok(now[:24] == before[:24] and now[28:] == before[28:], "power-on: more than the 4 state bytes of slot 2's start entry CHANGED")
         self.same("power-on"); return what, log[0]
 BR = r"# [A-Z][a-z]+(?: \w+)? system : \d"; fullimg = open(R + "one-test.bin", "rb").read()
-def want(c, who, name, **k): r, l = c.power(**k); ok(r == who, f"{name}: {r} instead of {who}", l); print("      ", name, "->", r, re.findall(r"##CHOOSER[^\r\n]*", l), flush=True); return l
+def want(c, who, name, **k): r, l = c.power(**k); ok(r in (who if isinstance(who, tuple) else (who,)), f"{name}: {r} instead of {who}", l); print("      ", name, "->", r, re.findall(r"##CHOOSER[^\r\n]*|at \d+ ms", l), [hex(x) for x in homes(c) if x != NEVER], "" if r in (who if isinstance(who, tuple) else (who,)) else state(c), flush=True); return l
+def state(c): return "START ENTRIES seq/state: ours " + ", ".join("%x/%x" % (struct.unpack_from("<I", c.f, a)[0], struct.unpack_from("<I", c.f, a + 24)[0]) for a in (0xD000, 0xE000)) + "; BlueRetro's " + ", ".join("%x/%x" % (struct.unpack_from("<I", c.f, a)[0], struct.unpack_from("<I", c.f, a + 24)[0]) for a in (OD, OD + 4096)) + "; the Door's counter " + " ".join("%x" % x for x in struct.unpack_from("<12I", c.f, COUNT))
 def homes(c): return struct.unpack("<8I", c.f[HOMES:HOMES + 32])
 def well(c, name): h = [w for w in homes(c) if w != NEVER]; ok(h and h[-1] == 0, f"{name}: did not say it went well: {[hex(x) for x in h]}")        # this start's own word: the ones before may be starts that were cut short on purpose
-def hook(c, name, who):
-    """the way home by hand: three short power-ons, then on"""
-    for i in range(3): want(c, who, f"{name}, short start {i + 1}")
+def hook(c, name, who=None, shorts=3):
+    """the way home by hand: three short power-ons, whatever runs, then on. Short: off 2 s after the chooser started something (a person needs less
+    than the 10 s after which that program says it is well; the emulated chip can need longer than that until it shows who it is)"""
+    for i in range(shorts): want(c, "STARTED", f"{name}, short start {i + 1}", short=True, more=2)
     want(c, "HOME", f"{name}, the next one"); want(c, "HOME", f"{name}, and it stays"); ok(c.f[0xD000:0xE000] == c.first[0xD000:0xE000], f"{name}: entry")
 
 if "home" in STEPS:
@@ -55,6 +63,17 @@ if "home" in STEPS:
     c = Ad(); want(c, "BLUERETRO", "first start", more=13); well(c, "BlueRetro"); ok(set(c.f[STORE:]) != {255}, "BlueRetro made its own settings")
     for i in range(3): want(c, "BLUERETRO", f"long start {i + 2}", more=13)
     step("the way home, twice"); hook(c, "first visit", "BLUERETRO"); c.upload(); want(c, "BLUERETRO", "second visit", more=13); hook(c, "second visit", "BLUERETRO")
+if "times" in STEPS:
+    step("how long is short")
+    for who, make in (("BlueRetro", lambda: Ad()), ("the Door", lambda: (lambda c: (c.ble(), c)[1])(Ad()))):
+        for ref in ("power", "counted"):
+            for secs in (1, 2, 5, 9):
+                c = make()
+                for i in range(3): r, l = c.power(off=(ref, secs)); print("      ", who, "off", secs, "s after", ref, i + 1, "-> real seconds from the power to", c.took, [hex(x) for x in homes(c) if x != NEVER], flush=True)
+                r, l = c.power(); ok(r == "HOME", f"{who}, three times off {secs} s after {ref}: {r}", l); r, l = c.power(); ok(r == "HOME", f"{who}, {secs} s after {ref}: it stays: {r}", l)
+        c = make()                                      # 11 s after the program's own start: a normal start, it does not count
+        for i in range(4): r, l = c.power(off=("program", 11)); h = [hex(x) for x in homes(c) if x != NEVER]; print("      ", who, "off after 11 s", i + 1, c.took, h, flush=True); well(c, f"{who}, 11 s, {i + 1}")
+        r, l = c.power(); ok(r != "HOME", f"{who}, four times 11 s: {r}", l)
 if "crash" in STEPS:
     step("a chooser that crashes or hangs before or after its work")
     for st in (1, 2):
@@ -83,10 +102,12 @@ if "install" in STEPS:
     r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}"); L.says("##DONE FULL"); time.sleep(11); L.off(); c.same("kept"); well(c, "full")
     want(c, "FULL", "next power-on", more=12); do2 = c.orders(ASK); want(c, "FULL", "asked for the Door", more=12); c.orders(); L = Live(c); L.up(); r = L.ask("/api/back", b""); ok(r and r["ok"], f"back: {r}"); L.says(BR); time.sleep(11); L.off(); c.same("back"); want(c, "BLUERETRO", "back stays", more=12); hook(c, "home after all of it", "BLUERETRO")
 if "life" in STEPS:
-    step("home from the Door and from the full firmware"); c = Ad(); c.ble(); c.full(); L = Live(c); L.up(); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}"); L.says("##DONE FULL"); L.off(); want(c, "FULL", "kept", more=12); hook(c, "home from the full firmware", "FULL")
+    step("home from the Door and from the full firmware"); c = Ad(); c.ble(); c.full(); L = Live(c); L.up(); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}"); L.says("##DONE FULL"); L.off(); want(c, "FULL", "kept", more=12)
+    d = Ad(); d.f[:] = c.f; d.first = c.first; d.orders(CONFIRM); want(d, "FULL", "the full firmware says it is well", more=12); d.orders(); hook(d, "home from a full firmware that is well", "FULL")
+    want(c, "FULL", "third start without its word"); l = want(c, "DOOR", "so the Door comes", more=12); ok(re.search(r"##DOOR UP .* start 5", l), "and says why: failed starts", l); hook(c, "home from there", "DOOR")
     c.upload(); want(c, "BLUERETRO", "the next visit begins with BlueRetro")
 if "ota" in STEPS:
-    step("BlueRetro's own updater calls: into the Door's place, nowhere else"); c = Ad(); i = sent(); c.f[FULL:FULL + len(i)] = i; c.f[ORDERS:ORDERS + 28] = struct.pack("<7I", 0x54534554, NEVER, 0, 0, 0, 20, len(i)); L = Live(c); L.says("##OTA done", 90); print("      ", re.findall(r"##OTA[^\r\n]*", L.log)); j = L.up()
+    step("BlueRetro's own updater calls: into the Door's place, nowhere else"); c = Ad(); i = sent(); c.f[FULL:FULL + len(i)] = i; c.f[ORDERS:ORDERS + 28] = struct.pack("<7I", 0x54534554, NEVER, 0, 0, 0, 20, len(i)); L = Live(c); L.says("##OTA done", 300); print("      ", re.findall(r"##OTA[^\r\n]*", L.log)); j = L.up()
     ok(j.get("ok") and j.get("ssid") == "home net", f"the Door after a real update: {j}", L.log); L.off(); c.same("update"); ok(c.f[FLOOR:FLOOR + len(thedoor)] == thedoor, "the Door is byte for byte the file")
 if "real" in STEPS:
     # the files that go on the adapter. The emulated chip has no radio: each of them gets as far as that and crashes there, which is also the crash test
@@ -96,15 +117,16 @@ if "real" in STEPS:
     c = Ad(img=I("chooser-real.bin")); c.ble(d); r, l = c.power(real=True, more=3); ok(r == "REAL DOOR", f"real Door: {r}", l); print("      ", re.sub(r"\s+", " ", l[l.find("aether-wifi-adapter-door"):])[-300:]); k = kinds(c, 5); print("       and then", k); ok("HOME" in k and k[-1] == "HOME", f"the Door crashes: home {k}")
     step("the real full firmware through the test Door"); real = I("full-rh.bin"); c = Ad(); c.ble(); L = Live(c); L.up(); S.update(list=sign(real), image=real, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}")
     L.says(r"Project name: +aether-wifi-adapter-one", 90); time.sleep(5); L.off(); c.same("real full"); ok(c.f[FULL:FULL + len(real)] == real, "the full firmware is byte for byte the file"); print("      ", re.sub(r"\s+", " ", L.log[L.log.find("aether-wifi-adapter-one"):])[:200]); k = kinds(c, 6); print("       and then", k); ok("HOME" in k, f"the full firmware crashes: home {k}")
-if "cuts" in STEPS:
+GROUPS = [x.split(":") for x in STEPS if x.startswith("cuts")]        # cuts, or cuts:GROUP:FIRST-LAST write, so that no run is too long
+if GROUPS:
     step("a power cut at every write of the chooser")
     def state_new(): return Ad()
     def state_door(): c = Ad(); c.ble(); return c
     def state_home(): c = Ad(); c.ble(); c.f[HOMES:HOMES + 12] = struct.pack("<3I", *[0xFFFF0000] * 3); return c
     def state_odd(): c = Ad(); c.f[HOMES:HOMES + 4096] = random.Random(1).randbytes(4096); return c
     def cuts(a):
-        name, make, whos = a; done = []
-        for op in range(12):
+        (name, make, whos), ops = a; done = []
+        for op in ops:
             for how in (0, 1, 2, 3):
                 c = make(); c.orders(cut=0x200 + op, how=how); r, l = c.power()
                 if r != "CUT": done.append(op); break
@@ -116,6 +138,8 @@ if "cuts" in STEPS:
                 ok(r3 == "HOME", f"{name}, cut {op}/{how}: home not reached", l)
             else: continue
             break
-        print("      ", name, ":", done[0] if done else ">= 12", "writes, each cut four ways", flush=True)
-    with ThreadPoolExecutor(4) as ex: list(ex.map(cuts, (("BlueRetro", state_new, ("BLUERETRO", "HOME")), ("Door", state_door, ("DOOR", "HOME")), ("going home", state_home, ("HOME",)), ("odd counter", state_odd, ("BLUERETRO", "HOME")))))
+        print("      ", name, ": writes", ops[0], "to", (done[0] if done else ops[-1] + 1) - 1, "cut four ways;", "no write after these" if done else "more may follow", flush=True); (ok(True, "") if done or ops[-1] < 11 else ok(False, f"{name}: more than 12 writes"))
+    ALL = (("BlueRetro", state_new, ("BLUERETRO", "HOME")), ("Door", state_door, ("DOOR", "HOME")), ("going home", state_home, ("HOME",)), ("odd counter", state_odd, ("BLUERETRO", "HOME")))
+    WORK = [(g, range(12)) for g in ALL] if GROUPS[0][1:] == [] else [(ALL[int(g)], range(int(o.split("-")[0]), int(o.split("-")[1]) + 1)) for _, g, o in GROUPS]
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", 4))) as ex: list(ex.map(cuts, WORK))
 print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - T0:.0f} s"); [print(" -", x) for x in fails]; os._exit(bool(fails))

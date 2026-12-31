@@ -92,7 +92,7 @@ static uint32_t put_image(uint32_t at, const char *name, int big)
     for (int i = 0; i < 5; i++) {
         p32(at + o, s[i].to); p32(at + o + 4, s[i].n); o += 8;
         for (uint32_t k = 0; k < s[i].n; k++) p[o + k] = (uint8_t)(k * 7 + i);
-        if (i == 0) { p32(at + o, 0xABCD5432); memset(p + o + 48, 0, 32); strcpy((char *)p + o + 48, name); }
+        if (i == 0) { p32(at + o, 0xABCD5432); memset(p + o + 48, 0, 32); strcpy((char *)p + o + 48, name); memcpy(p + o + 256, DG_MARK, 8); }
         for (uint32_t k = 0; k < s[i].n; k++) x ^= p[o + k];
         o += s[i].n;
     }
@@ -295,7 +295,9 @@ static void t_image(void)
     OK(m.nram == 3 && m.entry == 0x40080010 && m.drom.to == 0x3F400020 && m.drom.at == DG_FULL + 0x20 && m.irom.to == 0x400D0020 && (m.irom.at & 0xFFFF) == 0x20 && m.end == DG_FULL + n,
        "fields: nram %d entry %x drom %x irom %x end %x want %x", m.nram, m.entry, m.drom.at, m.irom.at, m.end, DG_FULL + n);
     OK(dg_image_check(&O, DG_FULL, DG_FULL + n, DG_NAME_ONE, &m) == 0, "exactly up to the limit"); OK(dg_image_check(&O, DG_FULL, DG_FULL + n - 1, DG_NAME_ONE, &m) != 0, "one byte over the limit");
-    OK(dg_image_check(&O, DG_FULL, lim, "aether-wifi-adapter", &m) != 0, "another name"); OK(dg_image_check(&O, DG_FULL, lim, "aether-wifi-adapter-one-x", &m) != 0, "a longer name");
+    OK(dg_image_check(&O, DG_FULL, lim, "aether-wifi-adaptor", &m) != 0, "another name"); OK(dg_image_check(&O, DG_FULL, lim, "aether-wifi-adapter-one-x", &m) != 0, "a longer name");
+    { uint8_t *k = F + DG_FULL + 32 + 256, x = 0; for (int i = 0; i < 8; i++) { x ^= k[i]; k[i] = 0; } F[DG_FULL + n - 33] ^= x; }
+    OK(CHK != 0, "our name without the mark: from before 0.1.2"); OK(dg_image_check(&O, DG_FULL, lim, NULL, &m) == 0, "and nothing else is wrong with it"); memcpy(F, S0, sizeof F);
     int miss = 0; for (uint32_t i = 0; i < n - 32; i += i < 64 ? 1 : 97) for (int b = 0; b < 8; b++) {
         if (i >= 2 && i < 4) continue;                                    /* flash mode and size: not ours to judge */
         if (i >= 8 && i < 23 && i != 12 && i != 13) continue;             /* pins, revision: the bootloader ignores them too */

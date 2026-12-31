@@ -36,7 +36,12 @@
 #define DG_STORE    0x3D8000u
 #endif
 #define DG_SECTOR   0x1000u
+#ifdef AEDOOR_REHEARSE
 #define DG_NAME_ONE "aether-wifi-adapter-one"
+#else
+#define DG_NAME_ONE "aether-wifi-adapter"       /* the one file for everybody. Those before 0.1.2 have the same name and would write into BlueRetro's places: */
+#endif
+#define DG_MARK     "AEDOOR 1"                  /* so this has to stand behind the program's description: only a program with this component has it (dg_mark.c) */
 
 typedef struct {                /* each returns 0 when done */
     int (*rd)(uint32_t at, void *to, uint32_t n);
@@ -58,6 +63,9 @@ int dg_keep(const dg_ops *f);       /* from now on the Door starts at power-on *
 int dg_back(const dg_ops *f);       /* BlueRetro from the next start on */
 int dg_confirm(const dg_ops *f);    /* this start went well */
 int dg_ask_door(const dg_ops *f);   /* next start: the Door, not the full firmware */
+
+int dg_layout(const dg_ops *f);     /* 1: the partition table is BlueRetro's, as we know it. Not readable: 0 */
+void dg_lend(uint32_t *b);          /* AEDOOR_FULL: DG_SECTOR bytes for the calls above, NULL afterwards */
 
 typedef enum { DG_WHO_DOOR, DG_WHO_ONE } dg_who;
 int dg_gate(dg_who who, uint32_t at, uint32_t n);   /* 1: may be written or erased */

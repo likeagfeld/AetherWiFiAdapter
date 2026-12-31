@@ -7,4 +7,4 @@ for i in range(n):
     try: r = json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080/api/keep", data=b"", headers={"X-Aether": "1"}), timeout=30).read())
     except Exception as e: r, why = None, repr(e)
     s = time.time() - t; up = L.says("##DONE FULL"); L.off(); got.append((round(s, 2), bool(r and r["ok"]), bool(up), why)); print(got[-1], flush=True)
-[b.kill() for b in busy]; print("load", load, ":", sum(1 for g in got if g[1]), "answers of", n, "slowest", max(g[0] for g in got)); os._exit(0)
+[b.kill() for b in busy]; print("load", load, ":", sum(1 for g in got if g[1]), "answers of", n, "slowest", max(g[0] for g in got)); bad = sum(1 for g in got if not (g[1] and g[2])); print(f"{n} checks, {bad} failed, {time.time() - T0:.0f} s"); os._exit(bool(bad))

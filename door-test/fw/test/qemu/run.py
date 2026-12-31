@@ -48,8 +48,8 @@ class Chip:
         c = Chip.__new__(Chip); c.f = bytearray(self.f); c.first = self.first; c.rev1 = self.rev1
         with lock: Chip.n += 1; c.path = f"/tmp/chip{Chip.n}.bin"
         return c
-    def power(self, wait=40, past=(), raw=False):
-        """one power-on until the chip has said what runs; then the power goes. Returns (what, log)"""
+    def power(self, wait=40, past=(), raw=False, more=0):
+        """one power-on until the chip has said what runs, and some seconds more; then the power goes. Returns (what, log)"""
         open(self.path, "wb").write(self.f)
         p = subprocess.Popen(["qemu-system-xtensa", "-drive", f"file=/tmp/efuse{'1' if 'E' in self.rev1 else ''}.bin,if=none,format=raw,id=efuse", "-global", "driver=nvram.esp32.efuse,property=drive,value=efuse",
             "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true", "-nographic", "-machine", "esp32", "-m", "4M", "-global", "driver=esp32.gpio,property=strap_mode,value=0x12",
@@ -64,7 +64,9 @@ class Chip:
             if raw: continue
             m = [(t.start(), k) for k, r in (("DOOR", r"##DONE DOOR -?\d+\r?\n"), ("FULL", r"##DONE FULL -?\d+\r?\n"), ("BLUERETRO", r"Project name: +BlueRetro" if "R" in self.rev1 else r"# [A-Z][a-z]+(?: \w+)? system : \d"), ("CUT", "##CUT"),
                  ("STAGE", r"##STAGE \d \w+"), ("PANIC", r"Guru Meditation|abort\(\)|Fatal exception|assert failed")) if k not in past for t in [re.search(r, log)] if t]
-            if m: what = min(m)[1]; break
+            if m and what == "silent":
+                what = min(m)[1]; end = time.time() + more
+                if not more: break
         p.kill(); p.wait(); self.f = bytearray(open(self.path, "rb").read()); os.unlink(self.path)
         return what, log
     def untouched(self, name, door_too=True):
@@ -95,16 +97,28 @@ def rollback(v):
         c = Chip(v); c.f[0xD000:0xE000] = entry(1, state) + b"\xff" * 0xFE0; c.orders(stage=1, kind=2); before = bytes(c.f[0xD000:0xF000]); r, l = c.power()
         ok(r == "STAGE" and bytes(c.f[0xD000:0xF000]) == before, f"{v} state {state}: {r}, entry {'as it was' if bytes(c.f[0xD000:0xF000]) == before else 'CHANGED'}", l)
 
-def foreign(v):
-    """a seller's own table: the start entries are somewhere else. One power-on, and BlueRetro is back for good"""
+def seller(v, md5=True):
+    """a seller's own table: the start entries are somewhere else. ESP-IDF's tool ends every table with its MD5; without one BlueRetro itself finds no partitions and stops at an assert"""
     c = Chip(v); f = c.f; rows = ((1, 0, 0x9000, 0x2000), (1, 2, 0xB000, 0x4000), (1, 1, 0xF000, 0x1000), (0, 0, 0x10000, 0x100000), (0, 16, DOOR, 0x100000), (0, 17, 0x210000, 0x100000), (1, 0x82, 0x310000, 0xF0000))
-    f[0x8000:0xF000] = b"\xff" * 0x7000
-    for i, r in enumerate(rows): f[0x8000 + 32 * i:0x8020 + 32 * i] = struct.pack("<HBBII16sI", 0x50AA, *r, b"p%d" % i, 0)
-    f[0x9000:0x9020] = entry(1); before = bytes(f)
+    f[0x8000:0xF000] = b"\xff" * 0x7000; t = b"".join(struct.pack("<HBBII16sI", 0x50AA, *r, b"p%d" % i, 0) for i, r in enumerate(rows)); t += md5 * (b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(t).digest())
+    f[0x8000:0x8000 + len(t)] = t; f[0x9000:0x9020] = entry(1); return c
+NOTABLE = r"No MD5 found|load_partitions returned|esp_ota_get_running_partition"
+def lives(c):
+    """BlueRetro, and on past its first line, to the place where the emulated chip has no radio for it: did it find its partitions? A quick look at the first line alone does not see that"""
+    r, l = c.power(wait=60, more=6); return ("BLUERETRO" if re.search(r"# [A-Z][a-z]+(?: \w+)? system : ", l) and not re.search(NOTABLE, l) else "NO TABLE" if re.search(NOTABLE, l) else r), l
+def runs_on(v):
+    """the usual table: BlueRetro after "back" comes as far as one that has never seen anything of ours, and stops at nothing else"""
+    stops = lambda l: re.findall(r"assert failed: \w+|Guru Meditation Error: Core *\d+ panic'ed \(\w+\)|abort\(\)", l)[:1]
+    c = Chip(v); c.f[0xD000:0xF000] = b"\xff" * 0x2000; c.f[DOOR:0x310000] = b"\xff" * (0x310000 - DOOR); r0, l0 = lives(c)
+    c = kept(v); c.orders(BACK); c.power(); c.orders(); r, l = lives(c); ok(r == r0 == "BLUERETRO" and stops(l) == stops(l0), f"{v} BlueRetro after back: {r} {stops(l)}, by itself: {r0} {stops(l0)}", l)
+def foreign(v):
+    """One power-on, and BlueRetro is back for good"""
+    c = seller(v); before = bytes(c.f)
     for cut in (None, 0, 1, 2, 3):
         c.f[:] = before; c.orders(cut=NEVER if cut is None else 0, how=cut or 0); r, l = c.power()
         if cut is not None: ok(r == "CUT", f"{v} foreign table, cut how {cut}: {r}", l); c.orders()
-        seq(c, f"{v} foreign table, cut {cut}", ["BLUERETRO"] * 2); ok(c.f[0x9020:0xB000] == before[0x9020:0xB000] and c.f[0x10000:0x310000] == before[0x10000:0x310000] and c.f[:0x9000] == before[:0x9000], f"{v} foreign table: something else changed")
+        seq(c, f"{v} foreign table, cut {cut}", ["BLUERETRO"] * 2); r, l = lives(c); ok(r == "BLUERETRO", f"{v} foreign table, cut {cut}: BlueRetro runs on: {r}", l)
+        ok(c.f[0x9020:0xB000] == before[0x9020:0xB000] and c.f[0x10000:0x310000] == before[0x10000:0x310000] and c.f[:0x9000] == before[:0x9000], f"{v} foreign table: something else changed")
 
 def updated(v):
     """an adapter whose BlueRetro came by Bluetooth: once (the Door lands in the second slot) and twice (it lands in the first, BlueRetro runs from the
@@ -217,11 +231,33 @@ if mode == "alone":                         # BlueRetro by itself, on each part 
         with lock: print(v, r, re.findall(r"Chip rev:[^\x1b\r\n]*|Guru[^\r\n]*|abort[^\r\n]*|assert failed[^\r\n]*|# [^\r\n]* system : \d|Backtrace[^\r\n]*|cpu_start: [^\x1b\r\n]* mode", l)[:8], flush=True)
     with ThreadPoolExecutor(jobs) as p: list(p.map(alone, vs))
     sys.exit()
+if mode == "table":                         # table 6 v1.6.3 with|without (an MD5 at the end of the table): why BlueRetro stopped in "foreign table, cut 2, power-on 2"
+    v = vs[0]; both = {"without": (False,), "with": (True,)}[vs[1]]; spin = lambda: subprocess.Popen(["sh", "-c", "while :; do :; done"])
+    for md5 in both:               # BlueRetro all by itself: no Door, no start entry, no power cut, nothing of ours has run
+        def by(i):
+            c = seller(v, md5); c.f[0x9000:0xB000] = b"\xff" * 0x2000; c.f[DOOR:0x310000] = b"\xff" * (0x310000 - DOOR); return lives(c)
+        with ThreadPoolExecutor(2) as p: a = list(p.map(by, range(6)))
+        print("BlueRetro all by itself, table", "with MD5:" if md5 else "without MD5:", [x for x, _ in a], [re.findall(r"assert failed[^\r\n]*|Guru[^\r\n]*", l)[:1] for _, l in a][:2], flush=True); ok([x for x, _ in a] == ["BLUERETRO" if md5 else "NO TABLE"] * 6, f"by itself, MD5 {md5}: {[x for x, _ in a]}")
+    for md5 in both:
+        def one(i):
+            c = seller(v, md5); before = bytes(c.f); c.orders(cut=0, how=2); r, l = c.power(); cut = bytes(c.f); c.orders(); r1, l1 = c.power(); r2, l2 = c.power(); back = bytes(c.f); r3, l3 = lives(c)
+            same = {n: back[a:b] == before[a:b] for n, a, b in (("bootloader", 0, 0x8000), ("table", 0x8000, 0x9000), ("BlueRetro", 0x10000, DOOR), ("the rest", 0xB000, 0x10000), ("Door and slot 2", DOOR, 0x310000))}
+            return r, r1, r2, r3, all(same.values()), same, cut[0x9000:0x9020].hex() + " / " + cut[0xA000:0xA020].hex(), back[0x9000:0x9020].hex() + " / " + back[0xA000:0xA020].hex(), l2
+        for load in (False, True):
+            ps = [spin() for _ in range(2 * (os.cpu_count() or 2))] if load else []
+            with ThreadPoolExecutor(jobs if load else 1) as p: a = list(p.map(one, range(20)))
+            for x in ps: x.kill()
+            print("cut 2, table", "with MD5," if md5 else "without MD5,", f"20 times {'under load' if load else 'alone'}:"); [print("      ", n, "times", k) for k, n in {k: [x[:5] for x in a].count(k) for k in [x[:5] for x in a]}.items()]
+            print("       start entries after the cut:", {x[6] for x in a}, "\n       and two power-ons later:", {x[7] for x in a}, flush=True)
+            for x in a:
+                if x[2] == "PANIC": print("       second power-on:", re.sub(r"\s+", " ", x[8])[-330:], flush=True)
+            ok(all(x[4] for x in a), f"MD5 {md5}, load {load}: something else changed: {[x[5] for x in a if not x[4]][:1]}"); ok(all(x[0] == "CUT" and x[3] == ("BLUERETRO" if md5 else "NO TABLE") for x in a), f"MD5 {md5}, load {load}"); md5 and ok(all(x[1] == x[2] == "BLUERETRO" for x in a), f"with MD5, load {load}")
+    print(f"{checks[0]} checks, {len(fails)} failed"); sys.exit(bool(fails))
 work = []
 for i, v in enumerate(vs):
     work += [(first, v), (life, v), (damaged, v), (rollback, v), (updated, v)]
     if mode == "full":
-        work += [(foreign, v), (gate, v), (lambda v: cuts(Chip(v), NOTHING, f"{v} first start", 2, [1, 0]), v), (lambda v: cuts(Chip(v), KEEP, f"{v} first start and keep", 7, [1, 3]), v)]
+        work += [(foreign, v), (runs_on, v), (gate, v), (lambda v: cuts(Chip(v), NOTHING, f"{v} first start", 2, [1, 0]), v), (lambda v: cuts(Chip(v), KEEP, f"{v} first start and keep", 7, [1, 3]), v)]
         work += [(lambda v, t=t, n=n: cuts(kept(v), t, f"{v} {n}", 7, [1, int(t != NOTHING)]), v) for t, n in ((NOTHING, "a kept start"), (CONFIRM, "confirm"), (ASK, "ask"), (BACK, "back"))]
         work += [(lambda v, k=k, s=s, b=b: broken(v, k, s, b), v) for k in (1, 2) for s in (1, 2, 3, 9) for b in (False, True) if b or s != 3]
 t = time.time()

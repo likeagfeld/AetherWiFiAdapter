@@ -20,9 +20,9 @@
    43 door v25.04 wifi
    65 door v25.04 load
    60 door v25.04 button
-  500 full 4 v1.8.3
-  500 full 4 v1.8.3@ED
-  500 full 4 v25.04
+  510 full 4 v1.8.3
+  510 full 4 v1.8.3@ED
+  510 full 4 v25.04
     4 keep 4 0 0
     4 keep 4 0 1
   180 over v1.8.3 v25.04
@@ -40,20 +40,20 @@
    65 door v1.8.2 load
    65 door v1.7.3 load
    65 door v1.6.3 load
-  500 full 4 v1.8.4
-  500 full 4 v1.9
-  500 full 4 v1.9.1
-  500 full 4 v24.04
-  500 full 4 v24.10
-  500 full 4 v25.01
-  500 full 4 v25.10-beta
-  500 full 4 v1.9.2
-  500 full 4 v1.8.2
-  500 full 4 v1.7.3
-  500 full 4 v1.6.3
+  510 full 4 v1.8.4
+  510 full 4 v1.9
+  510 full 4 v1.9.1
+  510 full 4 v24.04
+  510 full 4 v24.10
+  510 full 4 v25.01
+  510 full 4 v25.10-beta
+  510 full 4 v1.9.2
+  510 full 4 v1.8.2
+  510 full 4 v1.7.3
+  510 full 4 v1.6.3
   240 two
    52 starts user short
-   12 starts user loop call
+   14 starts user loop call
    65 starts friend short
    11 starts friend loop call slots
    18 starts user before
@@ -62,3 +62,5 @@
    10 starts user alone
     9 starts friend alone
    48 starts friend real
+    5 table 6 v1.6.3 without
+    7 table 6 v1.6.3 with

@@ -319,6 +319,8 @@ jobs:
           - "over v1.7.3 v1.8.3"
           - "oldbr v1.8.3,v25.04"
           - "rev v1.8.3 v25.04"
+          - "table 6 v1.6.3 without"
+          - "table 6 v1.6.3 with"
           - "oldbr v1.8.2,v25.04 v1.7.3,v25.04"
           - "oldbr v1.6.3,v25.04 v25.04,v25.10-beta"
           - "oldbr v1.8.2,v1.8.3 v1.7.3,v1.8.3"

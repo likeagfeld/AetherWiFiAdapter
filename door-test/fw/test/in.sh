@@ -53,7 +53,7 @@ fullfw) for w in ${1:-rh one}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /
     idf.py -B build size 2>/dev/null | sed -n '/Memory Type/,$p'; done;;
 quiet) export AE_QUIET=/t/test/quiet; for w in rh one; do cd $W/full-$w      # after fullfw: the same source once more for the emulator, with a WiFi driver that does nothing. Never for an adapter
     idf.py -B quiet -D SDKCONFIG=quiet/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > quiet.log 2>&1 || { tail -30 quiet.log; exit 1; }
-    ninja -C quiet -j4 app > quiet.log 2>&1 || { grep -B2 -A12 "error\|undefined" quiet.log | head -50; exit 1; }; mkdir -p /o/quiet; cp quiet/aether-wifi-adapter*.bin /o/quiet/$w.bin; ls -l /o/quiet/$w.bin; done;;
+    ninja -C quiet -j4 app > quiet.log 2>&1 || { grep -B2 -A12 "error\|undefined" quiet.log | head -50; exit 1; }; mkdir -p /o/quiet; cp quiet/aether-wifi-adapter*.bin /o/quiet/$w.bin; cp quiet/aether-wifi-adapter*.elf /o/quiet/$w.elf; ls -l /o/quiet/$w.bin; done;;
 home) D=/work/meas; mkdir -p $D/managed_components /o/rh; cp -r /src/door-test/home020/firmware/. $D/; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D       # 0.2.0 as released: the same folder and the same build times as then, so that the bytes can be the same
     idf.py -B build -D SDKCONFIG=build/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > cfg.log 2>&1 || { tail -30 cfg.log; exit 1; }
     SOURCE_DATE_EPOCH=1798358036 ninja -C build -j4 bootloader > ninja0.log 2>&1 && SOURCE_DATE_EPOCH=1798689507 ninja -C build -j4 all > ninja.log 2>&1 || { tail -40 ninja0.log ninja.log; exit 1; }

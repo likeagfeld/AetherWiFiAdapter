@@ -3,6 +3,7 @@
  * "opens" at once; a saved home network is never found (the router is off). Never part of a file for an adapter. */
 #include <stdbool.h>
 #include <stdio.h>
+#include "driver/gpio.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_netif.h"
@@ -24,6 +25,9 @@ static void look(void *p)
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), aw_wifi_mode(), aw_wifi_ready() ? " ready" : "", page ? "up" : "not yet");
     fflush(stdout);
 }
+/* the emulated chip's pin 0 reads low: a button held from the first second on, which with two slots means "forget the WiFi and restart". Not pressed, then */
+int __real_gpio_get_level(gpio_num_t n);
+int __wrap_gpio_get_level(gpio_num_t n) { return n == GPIO_NUM_0 ? 1 : __real_gpio_get_level(n); }
 static wifi_mode_t mode;
 esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t *c)
 {

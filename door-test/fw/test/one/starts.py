@@ -37,8 +37,9 @@ def close(c, start):
     for i in range(20):
         n = unsure(c); r, l = start(c); seen.append(f"{n}:{r}"); ok(r == ("HOME" if n >= 3 else "FULL"), f"12 s, start {i + 1}: {r}, the chooser had counted {n}", l)
         if r != "FULL": break
+    print(f"       12 s each, counted by the chooser before each start and what came: {seen}; the component's count {[hex(w) for w in words(c)[-4:]]}", flush=True)
     if r == "HOME": c.first = c.first[:0x9000] + bytes(c.f[0x9000:0xD000]) + c.first[0xD000:]        # 0.2.0's own settings, its to write: the test had filled them with noise
-    c.same("12 s each"); ok(bytes(c.f[DOOR:0x3C8000]) == keep, "12 s each: the Door and the full firmware as before"); print(f"       12 s each, counted by the chooser before each start and what came: {seen}; the component's count {[hex(w) for w in words(c)[-4:]]}", flush=True)
+    Ad.same(c, "12 s each"); ok(bytes(c.f[DOOR:0x3C8000]) == keep, "12 s each: the Door and the full firmware as before")        # a copy is a plain Chip
 def row(args):
     secs, n = args; c = good.copy(); web = []
     if WHO == "user" and secs == 12 and not BEFORE: return close(c, lambda c: (lambda l: (ran(l)[0], l))(on(c, 12, OFF)))
@@ -52,12 +53,17 @@ def beside(q):
     """the real full firmware in its place, kept; on the user's adapter with a home network that is off"""
     if WHO == "friend": g = Chip("v1.8.3"); do(g, KEEP, "DOOR", "keep"); g.f[FULL:0x308000] = q + b"\xff" * (0x308000 - FULL - len(q)); g.f[0x308000:0x30E000] = b"\xff" * 0x6000; return g
     g = Ad(); g.ble(); g.orders(0); L = Live(g); L.up(); S.update(list=sign(q), image=q, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}", L.log); L.says(r"joining the saved home network", 90); time.sleep(14); L.off(); return g
+def places(l):
+    """the first panic in full, with the places in the source behind its addresses"""
+    i = l.find("Guru"); x = re.sub(r"\x1b\[[\d;]*m", "", l[max(0, i - 500):i + 2200]); a = list(dict.fromkeys(re.findall(r"0x4[0-9a-f]{7}", x[x.find("Guru"):])))
+    print("==== the panic\n" + x + "\n" + subprocess.run(["xtensa-esp32-elf-addr2line", "-pfiaC", "-e", "/o/quiet/" + ("rh" if WHO == "user" else "one") + ".elf"] + a, capture_output=True, text=True).stdout + "====", flush=True)
 def real(img, name, secs, n):
     """the real full firmware with the quiet WiFi driver: n starts in a row"""
     c = name[1]; first = ""
     for i in range(n):
         l = on(c, secs, 0); first = first or l; r = kind(l); bad = re.findall(r"Guru[^\r\n]*|abort\(\)[^\r\n]*|assert failed[^\r\n]*", l)
         ok(r == "FULL" and not bad, f"{name[0]}, {secs} s, start {i + 1}: {r} {bad[:1]}", l)
+        if "Guru" in l: places(l)
         if r != "FULL" or bad: break
     print(f"       {name[0]}, {secs} s each: {i + 1} starts, the last one {r}"); print("         ", "\n          ".join(re.sub(r"\x1b\[[\d;]*m", "", x) for x in re.findall(r"[^\r\n]*(?:set-up mode|joining the|this version|this start|firmware in|uploads go|NOT NOTED)[^\r\n]*", first)), flush=True); return l
 if TODO == ["real"]:
@@ -93,9 +99,11 @@ if "short" in TODO:
 if "loop" in TODO:
     did.append("loop")
     # where the power goes off in the fifth start decides how many short ones are still to come: before its note it is itself the first of the three
-    for more, last, short in ((2, 0xFFFF0000, 2), (9, 0, 3)):
+    # user: the chooser counts as well, and calls a start good later than the component does (ten seconds after the program began, the page is up after one)
+    for more, last, short in ((2, 0xFFFF0000, 2), (11.5 if WHO == "user" else 9, 0, 3)):
         step(f"a firmware that crashes 15 s after every start; the power goes off {more} s after the fifth page"); c = good.copy(); l = on(c, 90, OFF | CRASH_15, r"(?s)(?:##CRASH.*?){4}##WEB \d+ at", more); r = ran(l); print("       on:", r, "crashes", l.count("##CRASH"), "count", [hex(w) for w in words(c)[-6:]])
         ok(l.count("##CRASH") == 4 and r == ["FULL"] * 5, f"it starts again and again by itself: {r}", l); ok(words(c)[-2:] == [0, last], f"count at the end of the loop: {[hex(w) for w in words(c)[-3:]]}, {hex(last)} expected", l)
+        if WHO == "user": print("       counted by the chooser:", unsure(c)); ok(BEFORE or unsure(c) == 3 - short, f"count of the chooser at the end of the loop: {unsure(c)}, {3 - short} expected", l)
         r = [ran(on(c, 5)) for _ in range(short)] + [ran(on(c, 30))]; print(f"       {short} times 5 s, then on:", r); ok(r == [["FULL"]] * short + [["DOOR" if WHO == "friend" else "HOME"]], f"out of the loop: {r}")
 if "call" in TODO:
     did.append("call")

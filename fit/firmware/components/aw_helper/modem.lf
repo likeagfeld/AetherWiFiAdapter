@@ -1,0 +1,7 @@
+# What runs on the port core at every edge of SATURNET's link is kept in RAM, as aw_link is. The frame layer
+# and the modem (once a byte, once a frame) stay in flash, where SATURNET runs all of it.
+[mapping:aw_modem_wire]
+archive: libaw_helper.a
+entries:
+    aw_wire (noflash)
+    aw_share (noflash)

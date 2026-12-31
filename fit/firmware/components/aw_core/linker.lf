@@ -1,0 +1,6 @@
+# The link layer runs on the port core: keep it in RAM so flash activity on the other core cannot stall it.
+[mapping:aw_core]
+archive: libaw_core.a
+entries:
+    aw_crc8 (noflash)
+    aw_link (noflash)

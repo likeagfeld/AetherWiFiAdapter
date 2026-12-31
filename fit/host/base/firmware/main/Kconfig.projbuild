@@ -1,0 +1,25 @@
+menu "Aether WiFi Adapter"
+
+config AW_NET
+    bool "WiFi and the management portal"
+    default n
+    help
+        Off: the wire test alone, no radio. On: WiFi set-up, portal and firmware upload, on core 0.
+
+config AW_PINSET_P1
+    bool "Serve BlueRetro HW1's port-1 GPIO set (the one-plug adapter)"
+    default y
+
+config AW_PINSET_P2
+    bool "Serve BlueRetro HW1's port-2 GPIO set (two-plug boards only)"
+    default n
+
+config AW_LED_GPIO
+    int "Status LED GPIO (-1 = none)"
+    default 17
+
+config AW_BUTTON_GPIO
+    int "Button GPIO, pressed = low (-1 = none)"
+    default 0
+
+endmenu

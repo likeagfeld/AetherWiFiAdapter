@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aether WiFi Adapter</title>
+<style>
+:root{--bg:#060b1f;--pane:#0a1026;--head:#101c48;--line:#24345e;--text:#e8eef8;--dim:#93a6c8;--hi:#78c8ff;--accent:#409cff;--btn:#0f1d4a;--ok:#4fe08f;--warn:#ffc65c;
+--ui:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 var(--ui);color:var(--text);background:var(--bg) linear-gradient(180deg,#0a1438 0,#060b1f 600px) no-repeat}
+main{max-width:640px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;align-items:center;gap:14px;margin:8px 0 20px}
+header svg{width:64px;height:auto;flex:none}
+h1{margin:0;font-size:1.15rem;letter-spacing:.16em;text-transform:uppercase;font-weight:600;color:#c8dbeb}
+header p{margin:2px 0 0;color:var(--dim);font-size:.9rem}
+section{background:var(--pane);border:1px solid var(--line);border-radius:3px;margin:0 0 16px}
+h2{margin:0;padding:9px 14px;background:var(--head);font-size:.8rem;letter-spacing:.14em;text-transform:uppercase;font-weight:600;color:#c8dbeb;border-bottom:1px solid var(--line)}
+.in{padding:12px 14px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}
+dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
+label{display:block;color:var(--dim);font-size:.9rem;margin:8px 0 3px}
+input[type=text],input[type=password],input[type=number]{width:100%;padding:9px 10px;font:inherit;color:var(--text);background:#050916;border:1px solid var(--line);border-radius:2px}
+input:focus{outline:1px solid var(--accent)}
+input[type=file]{width:100%;color:var(--dim);margin:6px 0}
+button{margin:12px 8px 0 0;padding:10px 18px;font:600 .8rem var(--ui);letter-spacing:.14em;text-transform:uppercase;color:var(--text);background:rgba(64,156,255,.12);border:1px solid var(--accent);border-radius:2px;cursor:pointer}
+button:hover{box-shadow:0 0 18px rgba(64,156,255,.35)}
+button.q{border-color:var(--line);background:var(--btn)}
+button:disabled{opacity:.5;cursor:default}
+.note{color:var(--dim);font-size:.88rem;margin:8px 0 0}
+.ok{color:var(--ok)}a{color:var(--hi)}.warn{color:var(--warn)}
+#msg{position:sticky;top:0;z-index:1;margin:0 0 12px;padding:10px 14px;border:1px solid var(--hi);background:#0a1026;border-radius:3px;display:none}
+progress{width:100%;height:8px;margin-top:10px;display:none}
+footer{color:var(--dim);font-size:.8rem;text-align:center;margin-top:24px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-170.55 -102.80 341.89 205.59" role="img" aria-label="Aether"><defs><linearGradient id="mg" gradientUnits="userSpaceOnUse" x1="0" y1="-94.80" x2="0" y2="94.80"><stop offset="0" stop-color="#F2FAFF"/><stop offset="0.55" stop-color="#C8DBEB"/><stop offset="1" stop-color="#8EA7BF"/></linearGradient></defs><g fill="none" stroke="url(#mg)" stroke-width="13" stroke-linejoin="round"><path d="M18.433 -90.441A92.3 92.3 0 0 1 90.283 -19.19"/><path d="M50.756 77.092A92.3 92.3 0 0 1 -50.756 77.092"/><path d="M-85.818 33.978A92.3 92.3 0 0 1 -18.433 -90.441"/><path d="M89.576 -67.755A154.45 43.25 -17.05 0 1 12.381 34.649A154.45 43.25 -17.05 0 1 -112.268 -4.815"/><path d="M-40.038 5.456L0 -82.4L30.243 -16.038"/></g></svg>
+<div><h1>Aether WiFi Adapter</h1><p id="sub">Connecting…</p></div>
+</header>
+<div id="msg" role="status"></div>
+
+<section><h2>Status</h2><div class="in"><dl>
+<dt>Firmware</dt><dd id="s-ver">-</dd>
+<dt>WiFi</dt><dd id="s-wifi">-</dd>
+<dt>Signal</dt><dd id="s-rssi">-</dd>
+<dt>Address</dt><dd id="s-ip">-</dd>
+<dt>Saturn link</dt><dd id="s-link">-</dd>
+<dt>Frames</dt><dd id="s-fr">-</dd>
+<dt>Up (Saturn to adapter)</dt><dd id="s-up">-</dd>
+<dt>Down (adapter to Saturn)</dt><dd id="s-dn">-</dd>
+<dt>Slowest answer</dt><dd id="s-worst">-</dd>
+<dt>Helper</dt><dd id="s-helper">-</dd>
+</dl></div></section>
+
+<section><h2>WiFi</h2><div class="in">
+<form id="f-wifi">
+<label for="ssid">Network name</label><input id="ssid" name="ssid" type="text" maxlength="32" autocomplete="off" autocapitalize="none" required>
+<label for="pass">WiFi password</label><input id="pass" name="pass" type="password" maxlength="63" autocomplete="off">
+<div id="first"><label for="admin1">Choose an adapter password (8 to 63 characters). It protects updates and restarts.</label><input id="admin1" name="admin" type="password" minlength="8" maxlength="63" autocomplete="new-password"></div>
+<button>Save and join</button>
+</form>
+<p class="note">The adapter restarts and joins your network. Then open <b>http://aether-adapter.local</b> (or the address your router gave it). Passwords are never shown again. 2.4 GHz networks only.</p>
+</div></section>
+
+<section><h2>Helper</h2><div class="in">
+<form id="f-helper">
+<label for="host">Address of the PC or DreamPi that runs the Aether helper</label><input id="host" name="host" type="text" maxlength="63" autocomplete="off" autocapitalize="none" placeholder="192.168.1.20">
+<label for="port">Port</label><input id="port" name="port" type="number" min="1" max="65535" placeholder="20011">
+<button>Save</button>
+</form>
+<p class="note">Saved for later: this firmware does not talk to the helper yet.</p>
+</div></section>
+
+<section><h2>Firmware update</h2><div class="in">
+<form id="f-up">
+<input id="file" type="file" accept=".bin" required>
+<button>Install</button>
+<progress id="prog" max="100" value="0"></progress>
+</form>
+<p class="note">Choose an Aether WiFi Adapter firmware file. The file is checked before it is used. If the new firmware does not start, the adapter goes back to this one.</p>
+</div></section>
+
+<section><h2>Admin password</h2><div class="in">
+<form id="f-admin">
+<label for="admin">New password (8 to 63 characters; leave empty to remove it)</label><input id="admin" name="admin" type="password" maxlength="63" autocomplete="new-password">
+<button>Save</button>
+</form>
+<p class="note" id="admin-note">No password is set: anyone on this network can change these settings.</p>
+</div></section>
+
+<section><h2>Tools</h2><div class="in">
+<p class="note" style="margin-top:0">For testing: <a href="/api/log">log</a> · <a href="/api/status">status</a> · <a href="/api/diag">details</a> · <a href="/api/capture">line capture</a></p>
+<button class="q" id="b-cap">Record line changes</button>
+<button class="q" id="b-clr">Clear counters</button>
+</div></section>
+
+<section><h2>Adapter</h2><div class="in">
+<button class="q" id="b-restart">Restart</button>
+<button class="q" id="b-setup">Back to set-up mode</button>
+<p class="note">Set-up mode forgets the WiFi details and opens the adapter's own network again. Holding the adapter's button for 5 seconds does the same.</p>
+</div></section>
+
+<footer>Aether WiFi Adapter. With thanks to BlueRetro (darthcloud), SATURNET (shurBAYO) and SAROO Link (hudson brendon).</footer>
+</main>
+<script>
+"use strict";
+var $=function(i){return document.getElementById(i)},seen=false;
+function say(t,bad){var m=$("msg");m.textContent=t;m.style.display="block";m.style.borderColor=bad?"#ffc65c":"#4fe08f"}
+function post(u,body){return fetch(u,{method:"POST",headers:{"X-Aether":"1","Content-Type":"application/x-www-form-urlencoded"},body:body}).then(function(r){if(r.status==401)throw new Error("Wrong adapter password.");return r.json()})}
+function form(id,u){$(id).addEventListener("submit",function(e){e.preventDefault();post(u,new URLSearchParams(new FormData(e.target)).toString()).then(function(j){say(j.msg,!j.ok);if(j.ok)e.target.reset();load()}).catch(function(x){say(x.message||"The adapter did not answer.",true)})})}
+form("f-wifi","/api/wifi");form("f-helper","/api/helper");form("f-admin","/api/admin");
+function act(id,u,q){$(id).addEventListener("click",function(){if(!confirm(q))return;post(u,"").then(function(j){say(j.msg,!j.ok)}).catch(function(x){say(x.message||"The adapter did not answer.",true)})})}
+act("b-restart","/api/restart","Restart the adapter?");act("b-cap","/api/capture/arm","Record the next 1024 line changes?");act("b-clr","/api/port/reset","Clear the link counters?");act("b-setup","/api/setup","Forget the WiFi details and go back to set-up mode?");
+$("f-up").addEventListener("submit",function(e){e.preventDefault();var f=$("file").files[0];if(!f)return;
+var p=$("prog"),b=e.target.querySelector("button");b.disabled=true;
+post("/api/auth","").then(function(){var x=new XMLHttpRequest();p.style.display="block";
+x.open("POST","/api/update");x.setRequestHeader("X-Aether","1");x.setRequestHeader("Content-Type","application/octet-stream");
+x.upload.onprogress=function(v){if(v.lengthComputable)p.value=100*v.loaded/v.total};
+x.onload=function(){b.disabled=false;p.style.display="none";try{var j=JSON.parse(x.responseText);say(j.msg,!j.ok)}catch(_){say(x.status==401?"Wrong adapter password.":"The adapter gave no clear answer.",true)}};
+x.onerror=function(){b.disabled=false;p.style.display="none";say("The upload stopped. The adapter keeps its current firmware.",true)};x.send(f)
+}).catch(function(x){b.disabled=false;say(x.message||"The adapter did not answer.",true)})});
+function t(i,v){$(i).textContent=v}
+function load(){fetch("/api/status").then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(s){seen=true;
+var m={setup:"Set-up mode",home:"On your network",joining:"Joining your network…","setup-fallback":"Your network was not found: set-up mode is open"}[s.mode]||s.mode;
+t("sub",m);t("s-ver",s.version+" ("+s.fw.slot+")");
+t("s-wifi",s.mode=="home"?s.ssid:(s.ap?"Own network: "+s.ap:(s.ssid||"-")));
+t("s-rssi",s.rssi?s.rssi+" dBm"+(s.rssi>-60?" (strong)":s.rssi>-72?" (fair)":" (weak)"):"-");
+t("s-ip",s.ip+(s.mode=="home"?"  (aether-adapter.local)":""));var p=s.port;
+t("s-link",p.linked?"Linked (mode "+p.mode+")":p.awake?"Saturn is knocking":(p.last_contact_ms<0?"No Saturn seen yet":"Last contact "+Math.round(p.last_contact_ms/1000)+" s ago"));
+t("s-fr",p.frames+" frames, "+p.steps+" steps");
+t("s-up",p.up_bytes+" bytes in "+p.up_ok+" payloads ("+(p.up_per_s/60).toFixed(1)+" a frame); refused "+p.up_refused+", copies "+p.up_dup);
+t("s-dn",p.down_bytes+" bytes in "+p.down_ok+" payloads ("+(p.down_per_s/60).toFixed(1)+" a frame); sent again "+p.down_resent+", dropped "+p.dropped);
+t("s-worst",p.worst_answer_us+" µs (adapter's share)");
+t("s-helper",s.helper||"Not set");
+$("first").style.display=s.admin_set?"none":"block";$("admin1").required=!s.admin_set;
+t("admin-note",s.admin_set?"A password is set. Your browser asks for it (any user name).":"No password is set: anyone on this network can change these settings.");
+if(!$("ssid").value&&document.activeElement!=$("ssid")&&s.ssid)$("ssid").placeholder=s.ssid;
+}).catch(function(){if(seen)t("sub","The adapter is not answering (restarting?)")})}
+load();setInterval(load,2000);
+</script>
+</body>
+</html>

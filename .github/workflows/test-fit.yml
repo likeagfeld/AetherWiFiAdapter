@@ -19,3 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm --network none --init -v "$PWD:/src:ro" "$IDF" bash /src/fit/burst/in.sh
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tests, self, help, core]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm --network none --init -v "$PWD:/src:ro" python:3.12 bash /src/fit/host/in.sh ${{ matrix.part }}

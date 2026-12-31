@@ -26,8 +26,9 @@
 /* BlueRetro's table says "nvs" is at 0x9000, and that is BlueRetro's. Ours has the same name, so WiFi and the full firmware find it */
 static esp_partition_t own;
 static const aw_store_t store;            /* below */
+static char lent[2][65];                  /* on an adapter we may not write to: the WiFi that came with the Door, only until the power goes, so that the PC can read why. Never shown: not on the page, not in the state, not in a log */
 /* The WiFi came with the Door itself: 4 KB behind its image, at the next 4 KB border. It goes into our settings, then that part is erased.
- * A power cut in between: the same again at the next start. */
+ * A power cut in between: the same again at the next start. On an adapter we do not know it is only read. */
 static void wifi_take(void)
 {
     static uint8_t b[DG_SECTOR]; dg_image m; uint32_t at; char ssid[33] = "", pass[65] = "";
@@ -40,18 +41,21 @@ static void wifi_take(void)
 
     if (good) {
         memcpy(ssid, b + 10, b[8]); memcpy(pass, b + 42, b[9]);
-        if (store.set_str(NULL, AW_K_SSID, ssid) || store.set_str(NULL, AW_K_PASS, pass)) return;
+        if (!door_seen.ok) { memcpy(lent[0], ssid, sizeof(ssid)); memcpy(lent[1], pass, sizeof(pass)); }
+        else if (store.set_str(NULL, AW_K_SSID, ssid) || store.set_str(NULL, AW_K_PASS, pass)) return;
     }
     dg_wifi_at = at;
-    if (esp_flash_erase_region(NULL, at, DG_SECTOR) != ESP_OK) memset(b, 0, 1);
+    if (door_seen.ok && esp_flash_erase_region(NULL, at, DG_SECTOR) != ESP_OK) memset(b, 0, 1);
     dg_wifi_at = 0;
     memset(b, 0, sizeof(b)); memset(pass, 0, sizeof(pass));
 #ifdef DG_TEST
-    esp_rom_printf("\n##WIFI %d '%s' at %x\n", good, ssid, at);
+    if (door_seen.ok) esp_rom_printf("\n##WIFI %d '%s' at %x\n", good, ssid, at);
+    else esp_rom_printf("\n##WIFI %d lent at %x\n", good && lent[0][0], at);
 #endif
 }
 void door_store_init(void)
 {
+    if (!door_seen.ok) { wifi_take(); return; }         /* there nothing is written */
     own = (esp_partition_t){ .flash_chip = esp_flash_default_chip, .type = ESP_PARTITION_TYPE_DATA, .subtype = ESP_PARTITION_SUBTYPE_DATA_NVS,
         .address = DG_NVS, .size = DG_COUNT - DG_NVS, .erase_size = DG_SECTOR, .label = "nvs" };
     if (nvs_flash_init_partition_ptr(&own) != ESP_OK) {
@@ -202,8 +206,10 @@ void door_net_join(void)
 {
     wifi_config_t c = { 0 }; char pass[65] = "", ssid[33] = "";
 
-    door_store_get(AW_K_SSID, ssid, sizeof(ssid)); memcpy(c.sta.ssid, ssid, 32);
+    door_store_get(AW_K_SSID, ssid, sizeof(ssid));
     door_store_get(AW_K_PASS, pass, sizeof(pass));
+    if (!door_seen.ok) { memcpy(ssid, lent[0], sizeof(ssid)); memcpy(pass, lent[1], sizeof(pass)); }
+    memcpy(c.sta.ssid, ssid, 32);
     if (!c.sta.ssid[0]) return;
     memcpy(c.sta.password, pass, sizeof(c.sta.password));
     memset(pass, 0, sizeof(pass));
@@ -222,6 +228,7 @@ void door_net_start(void)
     esp_netif_init(); esp_event_loop_create_default();
     sta = esp_netif_create_default_wifi_sta(); ap = esp_netif_create_default_wifi_ap();
     esp_netif_set_hostname(sta, "aether-adapter");
+    cfg.nvs_enable = 0;                     /* it keeps nothing, and on an adapter we do not know there is no store at all: esp_wifi_init would fail and nobody could read why */
     esp_wifi_init(&cfg); esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);

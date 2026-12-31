@@ -35,7 +35,7 @@ class Ad(Chip):
         log = [""]; threading.Thread(target=lambda: [log.__setitem__(0, log[0] + x.decode("latin-1")) for x in iter(lambda: os.read(p.stdout.fileno(), 4096), b"")], daemon=True).start()
         end, what = time.time() + wait, "silent"
         while not off and time.time() < end and what == "silent":
-            time.sleep(0.05); m = [(t.start(), k) for k, r in (("HOME", HOMESAY), ("BLUERETRO", BR), ("DOOR", "##DOOR UP"), ("FULL", r"##DONE FULL -?\d+"), ("CUT", "##CUT"), ("STAGE", r"##STAGE \d \w+")) + ((("REAL DOOR", r"Project name: +aether-wifi-adapter-door"), ("REAL FULL", r"Project name: +aether-wifi-adapter-one")) if real else ()) + ((("STARTED", r"##CHOOSER go [12][^\r\n]*\n"),) if short else ()) if k not in past for t in [re.search(r, log[0])] if t]
+            time.sleep(0.05); m = [(t.start(), k) for k, r in (("HOME", HOMESAY), ("BLUERETRO", BR), ("DOOR", "##DOOR UP"), ("FULL", r"##DONE FULL -?\d+"), ("CUT", "##CUT"), ("STAGE", r"##STAGE \d \w+")) + ((("REAL DOOR", r"Aether Door [^\r\n]*[\r\n]"), ("REAL FULL", r"Project name: +aether-wifi-adapter-one")) if real else ()) + ((("STARTED", r"##CHOOSER go [12][^\r\n]*[\r\n]"),) if short else ()) if k not in past for t in [re.search(r, log[0])] if t]
             if m: what = min(m)[1]
         if off:                                                     # (what counts from, seconds): the power goes so long after that
             while time.time() < end:
@@ -44,7 +44,7 @@ class Ad(Chip):
                 if (0 if off[0] == "power" else self.took.get(off[0], 1e9)) + off[1] <= time.time() - t0: break
                 time.sleep(0.02)
         time.sleep(more); p.kill(); p.wait(); self.f = bytearray(open(self.path, "rb").read()); os.unlink(self.path)
-        if what == "HOME": self.first = self.first[:0x9000] + bytes(self.f[0x9000:0xD000]) + self.first[0xD000:]        # these are 0.2.0's own to write
+        if re.search(HOMESAY, log[0]): self.first = self.first[:0x9000] + bytes(self.f[0x9000:0xD000]) + self.first[0xD000:]        # these are 0.2.0's own to write
         now = bytes(self.f[0xE000:0xF000]); ok(now[:24] == before[:24] and now[28:] == before[28:], "power-on: more than the 4 state bytes of slot 2's start entry CHANGED")
         self.same("power-on"); return what, log[0]
 BR = r"# [A-Z][a-z]+(?: \w+)? system : \d"; fullimg = open(R + "one-test.bin", "rb").read()
@@ -114,9 +114,9 @@ if "real" in STEPS:
     step("the real files, as far as the radio"); I = lambda n: open(R + n, "rb").read(); kinds = lambda c, n: [c.power(real=True, more=12)[0] for _ in range(n)]
     c = Ad(img=I("chooser-real.bin")); l = want(c, "BLUERETRO", "real chooser and BlueRetro", more=15); ok("BTDM_INIT" in l, "BlueRetro gets to its radio", l); k = kinds(c, 4); print("       and then", k); ok(k[-1] == "HOME", f"BlueRetro crashes: home {k}")
     d = I("door-real.bin"); n = (len(d) + 4095) // 4096 * 4096; d = pad(d, n) + wifi(b"home net", b"correct horse")
-    c = Ad(img=I("chooser-real.bin")); c.ble(d); r, l = c.power(real=True, more=3); ok(r == "REAL DOOR", f"real Door: {r}", l); print("      ", re.sub(r"\s+", " ", l[l.find("aether-wifi-adapter-door"):])[-300:]); k = kinds(c, 5); print("       and then", k); ok("HOME" in k and k[-1] == "HOME", f"the Door crashes: home {k}")
+    c = Ad(img=I("chooser-real.bin")); c.ble(d); r, l = c.power(real=True, more=3); ok(r == "REAL DOOR", f"real Door: {r}", l); ok("(revision 3.0) has not been tested" in l, "the real Door refuses this chip and says why", l); ok("osi_nvs_open fail" not in l and "Failed to deinit Wi-Fi" not in l, "a Door that refuses still starts its WiFi", l); print("      ", re.sub(r"\s+", " ", l[l.find("Aether Door"):])[:600]); k = kinds(c, 5); print("       and then", k); ok("HOME" in k and k[-1] == "HOME", f"the Door crashes: home {k}")
     step("the real full firmware through the test Door"); real = I("full-rh.bin"); c = Ad(); c.ble(); L = Live(c); L.up(); S.update(list=sign(real), image=real, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}")
-    L.says(r"Project name: +aether-wifi-adapter-one", 90); time.sleep(5); L.off(); c.same("real full"); ok(c.f[FULL:FULL + len(real)] == real, "the full firmware is byte for byte the file"); print("      ", re.sub(r"\s+", " ", L.log[L.log.find("aether-wifi-adapter-one"):])[:200]); k = kinds(c, 6); print("       and then", k); ok("HOME" in k, f"the full firmware crashes: home {k}")
+    L.says(r"Project name: +aether-wifi-adapter-one", 90); time.sleep(5); L.off(); ok("osi_nvs_open fail" not in L.log, "the full firmware finds its settings when its WiFi starts", L.log); c.same("real full"); ok(c.f[FULL:FULL + len(real)] == real, "the full firmware is byte for byte the file"); print("      ", re.sub(r"\s+", " ", L.log[L.log.find("aether-wifi-adapter-one"):])[:200]); k = kinds(c, 6); print("       and then", k); ok("HOME" in k, f"the full firmware crashes: home {k}")
 if "window" in STEPS:
     step("the Card Manager's own calls, with the rehearsal's full firmware"); real = open(R + "full-rh.bin", "rb").read(); c = Ad(); c.ble(); L = Live(c); L.up()
     r = L.give(sign(real, project="aether-wifi-adapter"), real); ok(r and not r.startswith("no answer"), f"the other set's firmware is refused with a reason: {r}"); print("     the other set's:", r)

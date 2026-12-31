@@ -3,6 +3,7 @@
 #include "door.h"
 #include "dg_ops.h"
 #include "driver/gpio.h"
+#include "esp_app_desc.h"
 #include "esp_flash.h"
 #include "esp_rom_sys.h"
 #include "esp_system.h"
@@ -18,8 +19,11 @@
 
 static int pressed(void)
 {
-#ifdef DG_TEST                          /* the emulated chip has no button. Order 9: held from 2 s to 20 s; 10: from 2 s for ever; 11: from the start to 20 s */
-    dg_orders o; int64_t t = esp_timer_get_time() / 1000000;
+#ifdef DG_TEST                          /* the emulated chip has no button. Order 9: held from 2 s to 20 s after the first look; 10: from 2 s for ever; 11: from the start to 20 s */
+    static int64_t first; dg_orders o; int64_t t;
+
+    if (!first) first = esp_timer_get_time();
+    t = (esp_timer_get_time() - first) / 1000000;
 
     if (esp_flash_read(NULL, &o, DG_ORDERS, sizeof(o)) != ESP_OK || o.magic != 0x54534554 || o.todo < 9 || o.todo > 11) return 0;
     return (o.todo == 11 || t >= 2) && (o.todo == 10 || t < 20);
@@ -41,7 +45,8 @@ static int button(void)
 void app_main(void)
 {
     door_look();
-    if (door_seen.ok) door_store_init();        /* writes; on an adapter we do not know nothing is written */
+    esp_rom_printf("\nAether Door %s: %s\n", esp_app_get_description()->version, door_seen.ok ? "ok" : door_seen.why);
+    door_store_init();                          /* writes; on an adapter we do not know nothing is written */
     gpio_reset_pin(LIGHT); gpio_set_direction(LIGHT, GPIO_MODE_OUTPUT);
     gpio_reset_pin(BUTTON); gpio_set_direction(BUTTON, GPIO_MODE_INPUT); gpio_set_pull_mode(BUTTON, GPIO_PULLUP_ONLY);
     door_net_start();

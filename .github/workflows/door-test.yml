@@ -96,6 +96,7 @@ jobs:
       fail-fast: false
       matrix:
         test:
+          - "host"
           - "rh home"
           - "rh times"
           - "rh crash"
@@ -190,14 +191,15 @@ jobs:
         run: docker kill door; sleep 3; bash door-test/run.sh test two
   door:
     name: "${{ matrix.test }}"
-    needs: build
+    # the rehearsal gets the runners first
+    needs: [build, rehearsal]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         test:
-          - "host"
           - "door v1.8.3 wifi"
           - "door v1.8.3 load"
           - "door v1.8.3 button"

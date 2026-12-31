@@ -57,8 +57,8 @@ static esp_err_t h_do(httpd_req_t *r)           /* GET /do?at:LINE, dial, hang, 
         aw_modem_rx(&aw_mchip_modem, ms(), '\r');
         while ((n = aw_modem_take(&aw_mchip_modem, b, sizeof b)) > 0) for (unsigned i = 0; i < n && k < sizeof at - 2; i++) { if (b[i] > ' ') at[k++] = (char)b[i]; else if (k && at[k - 1] != ' ') at[k++] = ' '; }
     }
-    if (!strcmp(q, "dial")) { frames++; frame_ms = ms(); placed_ms = 0; dial_ms = ms(); aw_mchip_modem.calls++; }
-    if (!strcmp(q, "hang")) call_up = 0;
+    if (!strcmp(q, "dial")) { frames++; frame_ms = ms(); placed_ms = 0; dial_ms = ms(); aw_mchip_modem.calls++; aw_mchip_modem.carrier = 1; }     /* as aw_modem.c takes a dial to the helper */
+    if (!strcmp(q, "hang")) { aw_mchip_modem.carrier = 0; call_up = 0; }
     if (!strncmp(q, "stay", 4)) stay = q[4] - '0';
     if (!strncmp(q, "pig=", 4)) {
         uint32_t want = (uint32_t)atoi(q + 4);

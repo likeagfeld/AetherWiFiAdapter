@@ -116,6 +116,10 @@ typedef struct {
     uint32_t pads_none, pads_odd, pads_all;     /* the WiFi task's figures: pads that left without a word of their own; words for a pad we do not know; words for any frame */
     uint32_t pads_seen, pads_ms, pads_pass;     /* pads_left as last looked at; when that moved, or the first was taken; those up to here are not waited for */
     uint32_t pads_most, pads_shut, pads_lost;   /* figures: the most at once; looks that found the radio full; counts given up */
+    uint32_t word_ms, word_over[2], word_most;  /* this game: when the driver last gave its word, or the first was taken; waits for it of 40 and of 90 ms or more; the longest */
+    int32_t rssi_sum;                           /* this game, one look a second (aw_help_rssi) */
+    uint32_t rssi_n;
+    int8_t rssi_low;
     uint8_t pads_known, pads_dumb;              /* the driver says when one has left; counts given up in a row */
     uint32_t list_ms, list_gap_ms;              /* a room list left; the longest between two while a game runs (2 s is the rule: a guest gives up at 10) */
     size_t ls_lent;                             /* the session block held now; 0: none */
@@ -164,6 +168,8 @@ void aw_help_console_bytes(void *ctx, uint64_t now_us, const uint8_t *d, size_t 
 void aw_help_game(void *ctx, int running);      /* the shell's: a classic game has the cable (aefw_game) */
 /* The driver sent this frame (its headers and all): from its own task. A pad's datagram is known by our mark. */
 void aw_help_left(aw_help_t *h, const uint8_t *frame, size_t n);
+/* The signal's strength in dBm, 0: none; from any one task, about once a second. Counted while a game runs. */
+void aw_help_rssi(aw_help_t *h, int dbm);
 /* Every turn, before or after aw_shell_step. Does nothing while no helper is made. */
 void aw_help_step(aw_help_t *h, uint64_t now_us);
 #ifdef AEFW_KEEP

@@ -51,7 +51,7 @@ def until(f, secs, what):
         time.sleep(0.4)
     OK(False, "no end in %d s: %s; last %s" % (secs, what, ask("/api/self"))); return None
 
-def at(l): return ((ask("/do?at:AT%25U" + l) or {}).get("at") or "").strip()
+def at(l): return ((ask("/do?at:AT%U" + l) or {}).get("at") or "").strip()
 def up(v): return until(lambda: (lambda j: j if j and j["v"] == v else None)(ask("/do?x")), 90, "up as " + v)
 def poll(want, secs, what):
     """the Saturn asks once a second, as its menu does, until the answer begins with want"""

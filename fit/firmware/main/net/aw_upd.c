@@ -291,6 +291,7 @@ void aw_upd_tick(int up)
     static uint8_t asked;
     uint32_t t = now_ms(), n;
     int32_t ago = aw_mchip_console_ms(&n);
+    int rssi = aw_wifi_rssi();
 
     if (aw_trial_second(&trial, up, aw_upload_hold())) {
         note("up for a while");
@@ -313,7 +314,8 @@ void aw_upd_tick(int up)
         asked = 1;
     }
     in.on = on;
-    in.joined = aw_wifi_rssi() != 0;
+    in.joined = rssi != 0;
+    aw_mchip_rssi(rssi);
     in.confirmed = !trial.on;
     in.busy = busy_now() != 0;
     in.any = ago >= 0;

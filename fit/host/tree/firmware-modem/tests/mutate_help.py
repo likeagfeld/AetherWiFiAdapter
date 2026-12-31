@@ -34,11 +34,12 @@ FAULTS = [
     ("    return b && b >= least ? b : 0;", "    return b;", ""),
     ("    size_t b = room < most ? room : most;", "    size_t b = room;", ""),
     # the save buffer and the tables
-    ("        h->save = (uint8_t *)h->port.take(h->port.ctx, P2_LS_SAVE_MAX);", "        h->save = NULL;", ""),
-    ("        if (!h->save) {\n            h->save_none++;", "        if (!h->save) {", ""),
+    ("    h->save = (uint8_t *)h->port.take(h->port.ctx, P2_LS_SAVE_MAX);", "    h->save = NULL;", ""),
+    ("    if (!h->save && !h->place_none) {\n        h->save_none++;", "    if (!h->save && !h->place_none) {", ""),
+    ("    if (!m) {\n        h->save_none++;", "    if (!m) {", ""),
     ("unsigned t = h->cfg.titles && h->cfg.titles < P2_GL_GAMES ? h->cfg.titles : P2_GL_GAMES;", "unsigned t = P2_GL_GAMES;", ""),
     ("2u * t + 1u > P2_PICKS_ROWS ? P2_PICKS_ROWS : 2u * t + 1u);", "2u * t + 1u);", ""),
-    ("h->games, h->rows_games,", "h->games, P2_GAMES_MAX,", ""),
+    ("    p2_core_games_lend(h->core, h->games, h->rows_games);", "    p2_core_games_lend(h->core, h->games, P2_GAMES_MAX);", ""),
     ("    p2_core_picks_lend(h->core, h->picks, h->rows_picks);", "    p2_core_picks_lend(h->core, h->picks, P2_PICKS_ROWS);", ""),
     ("    h->ls_lent = 0;\n    h->ls_cap = 0;\n", "    h->ls_lent = 0;\n", ""),
     # the page's "who is playing"

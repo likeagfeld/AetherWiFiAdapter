@@ -24,6 +24,7 @@ void aw_mchip_tick(void);
 extern aw_modem_t aw_mchip_modem;
 int aw_mchip_free(int want);                  /* 1: no helper holds its memory, or it only stays and nobody comes back to it; want: it goes now */
 int aw_mchip_busy(void);                      /* 1: a call is up or dialled, or a helper holds its memory */
+void aw_mchip_rssi(int dbm);                    /* the signal's strength, once a second: the game's figures */
 int32_t aw_mchip_console_ms(uint32_t *frames);  /* since the console's last good frame, -1: none yet; how many there were */
 esp_err_t aw_mchip_get(httpd_req_t *req);     /* GET  /api/modem */
 esp_err_t aw_mchip_wait(httpd_req_t *req);   /* POST /api/modem/wait?us=0..4: the port's wait, as AT%W */

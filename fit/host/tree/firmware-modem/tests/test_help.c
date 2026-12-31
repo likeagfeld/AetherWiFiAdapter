@@ -800,6 +800,12 @@ static uint32_t cn = 0x01020300u;
         OK(H.games == was && takes == t0);
         want(x, 500, 400, 600);                                 /* the image's most, not what is asked */
         OK(H.rows_games == 128 && H.rows_lists == 64 && H.rows_picks == 129 && H.core->lobby.games_cap == 128 && H.core->lobby.picks_cap == 129);
+        {   uint16_t t = H.titles_most;                         /* an image with more titles: no more picks than the core has a number for */
+
+            H.titles_most = 200;
+            want(x, 500, 400, 600);
+            OK(H.rows_picks == P2_PICKS_ROWS && H.core->lobby.picks_cap == P2_PICKS_ROWS);
+            H.titles_most = t; }
         want(x, 5, 0, 6);
         OK(H.rows_games == 8 && H.rows_lists == 8 && H.rows_picks == 8 && live == 6);
         for (int k = 0; k < 5; k++) OK(H.core->lobby.games[k].id == 0x1000u + (uint32_t)k);

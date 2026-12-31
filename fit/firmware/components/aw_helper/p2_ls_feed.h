@@ -64,6 +64,10 @@ typedef struct {
     double clean_t;
     p2_ls_run_t last4[4], base[4];      /* the last four runs but the newest; those before the waits */
     double t;                   /* since when */
+    /* our own pads (a Per player game): the pauses of 40 and of 90 ms or more between two from the console, the longest; how often pads were held
+     * back because two datagrams waited in the radio, the longest, together; pads that left with a newer one */
+    uint32_t own_over[2], own_most_us, shut_n, shut_most_us, shut_sum_us, joined;
+    double own_t, shut_t;
     uint32_t held[P2_LS_WAITS_HELD];    /* the reserve: at how many runs so many bundles lay there, the run's own with them */
 } p2_ls_waits_t;
 /* The reserve that `pct` of 100 runs did not have more than: 0 the lowest, 50 the usual one. For the log and the page. */

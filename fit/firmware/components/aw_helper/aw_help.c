@@ -58,6 +58,29 @@ void aw_help_left(aw_help_t *h, const uint8_t *f, size_t n)
 /* How many pads' datagrams wait in the driver. A driver that never says "sent" is asked nothing: 0, as before. When
  * its word stays away for PADS_WAIT_MS, one more round goes out beside those that wait; they stay counted, so that
  * a silent radio's queue does not grow for good. After PADS_DUMB rounds in a row it counts as one that never says. */
+static void word_waited(aw_help_t *h, uint32_t ms)
+{
+    uint32_t d = ms - h->word_ms;
+
+    h->word_over[0] += d >= 40u;
+    h->word_over[1] += d >= 90u;
+    if (d > h->word_most) {
+        h->word_most = d;
+    }
+    h->word_ms = ms;
+}
+
+void aw_help_rssi(aw_help_t *h, int dbm)
+{
+    if (h->game && dbm < 0 && dbm > -128) {
+        if (!h->rssi_n || dbm < h->rssi_low) {
+            h->rssi_low = (int8_t)dbm;
+        }
+        h->rssi_sum += dbm;
+        h->rssi_n++;
+    }
+}
+
 #define PADS_WAIT_MS 100u
 #define PADS_DUMB    20u
 static int core_unsent(void *x)
@@ -67,6 +90,7 @@ static int core_unsent(void *x)
     int32_t n;
 
     if (left != h->pads_seen) {
+        word_waited(h, ms);
         h->pads_seen = left;
         h->pads_ms = ms;
         h->pads_known = 1;
@@ -111,7 +135,7 @@ static void core_udp(void *x, const uint8_t ip[4], uint16_t port, const uint8_t 
         h->tx_fail_by[kind == P2_D_ROOM ? 0 : (kind >= 11 && kind <= 13) || kind == 25 ? 1 : kind == 1 || kind == 2 ? 2 : 3]++;
     } else if (is_pads(kind)) {
         if (h->pads_out == h->pads_left) {
-            h->pads_ms = (uint32_t)aefw_now_ms(h->fw);
+            h->pads_ms = h->word_ms = (uint32_t)aefw_now_ms(h->fw);
         }
         h->pads_out++;
     } else if (kind == P2_D_ROOM) {
@@ -299,7 +323,7 @@ static void lent(aw_help_t *h, const char *what, size_t n)
 static void waits_said(aw_help_t *h)
 {
     const p2_ls_waits_t *w = &h->waits;
-    char line[288];
+    char line[352];
 
     if (w->game == h->waits_told) {
         return;
@@ -308,6 +332,9 @@ static void waits_said(aw_help_t *h)
     snprintf(line, sizeof(line), "waits of game %lu: %lu, over 2 ms %lu, over 8 ms %lu, over 16.7 ms %lu, longest %lu us, together %lu us, pictures lost %lu; before run %d: %lu, longest %lu us; reserve in runs: lowest %d, usual %d",
              (unsigned long)w->game, (unsigned long)w->waits, (unsigned long)w->over[0], (unsigned long)w->over[1], (unsigned long)w->over[2],
              (unsigned long)w->most_us, (unsigned long)w->sum_us, (unsigned long)w->lost, P2_LS_WAITS_EARLY, (unsigned long)w->early, (unsigned long)w->early_us, p2_ls_waits_held(w, 0), p2_ls_waits_held(w, 50));
+    say(h, line);    snprintf(line, sizeof(line), "own pads of game %lu: pauses from 40 ms %lu, from 90 ms %lu, longest %lu us; held for the radio %lu, longest %lu us, together %lu us; left with a newer one %lu; the driver's word late from 40 ms %lu, from 90 ms %lu, longest %lu ms",
+             (unsigned long)w->game, (unsigned long)w->own_over[0], (unsigned long)w->own_over[1], (unsigned long)w->own_most_us, (unsigned long)w->shut_n,
+             (unsigned long)w->shut_most_us, (unsigned long)w->shut_sum_us, (unsigned long)w->joined, (unsigned long)h->word_over[0], (unsigned long)h->word_over[1], (unsigned long)h->word_most);
     say(h, line);
 }
 static void *save_take(aw_help_t *h, size_t need, size_t *got)
@@ -904,6 +931,11 @@ void aw_help_step(aw_help_t *h, uint64_t now_us)
     h->plays = (h->core->ls.on && h->core->ls.active) || h->core->relay_mode;
     game = h->plays || h->ls_rule;
     if (game != h->game) {
+        if (game) {                             /* figures of the last game, or the one that runs */
+            h->word_over[0] = h->word_over[1] = h->word_most = h->rssi_n = 0;
+            h->rssi_sum = 0;
+            h->rssi_low = 0;
+        }
         h->game = (uint8_t)game;
         (void)aefw_game(h->fw, game);
     }

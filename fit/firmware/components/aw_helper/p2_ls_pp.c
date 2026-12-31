@@ -406,6 +406,13 @@ static void measure(p2_ls_t *ls)                                /* _edge_measure
 static void pp_own(p2_ls_t *ls)                                 /* h:7185-7192 */
 {
     struct p2_ls_pp *p = ls->pp;
+    p2_ls_waits_t *w = F->wlog;
+    if (w && ls->nsegs) {
+        double gap = w->own_t > 0 ? ls->now - w->own_t : 0;
+        w->own_over[0] += gap >= 0.04; w->own_over[1] += gap >= 0.09;
+        if (gap * 1e6 > w->own_most_us) w->own_most_us = (uint32_t)(gap * 1e6);
+        w->own_t = ls->now;
+    }
     if (ls->nsegs && p->v2) {
         for (int i = 0; i < ls->nsegs; i++) for (int k = 0; k < ls->segs[i].count; k++) p2_eo_ran(&p->own, ls->now);
         floor_look(ls);
@@ -520,6 +527,18 @@ static void pp_tick(p2_ls_t *ls)                                /* _edge_tick to
      * of it (6e2acb84, h:8093) */
     while (!shut && (n = p2_edge_laggard(e, ls->now, &to, ls->tx + 4)) > 0) if (sess(ls, to)) send_to(ls, to, (size_t)n, 1);
     n = shut ? 0 : p2_edge_send(e, ls->now, ls->tx + 4);
+    if (F->wlog) {                                              /* figures only */
+        p2_ls_waits_t *w = F->wlog;
+        if (n <= 0) { if (unsent >= P2_LS_UNSENT_MOST && e->decided > e->sent_upto && w->shut_t <= 0) w->shut_t = ls->now; }
+        else {
+            if (e->sent_new > 1) w->joined += (uint32_t)e->sent_new - 1;
+            if (w->shut_t > 0) {
+                uint32_t us = (uint32_t)((ls->now - w->shut_t) * 1e6 + 0.5);
+                w->shut_n++; w->shut_sum_us += us; w->shut_t = 0;
+                if (us > w->shut_most_us) w->shut_most_us = us;
+            }
+        }
+    }
     if (n > 0 || (via && unsent < P2_LS_UNSENT_MOST)) {
         int times = n > 0 && e->sent_new > 1 && !unsent ? 2 : 1, other = 0;    /* new pads that share a datagram share its loss */
         for (int s = 0; s < ls->c.nsrc; s++) {

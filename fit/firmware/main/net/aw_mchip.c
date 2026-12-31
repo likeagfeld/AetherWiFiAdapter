@@ -508,7 +508,7 @@ static const aw_shell_port_t shell_port = { HELP_CTX, H_MAKE, p2_core_leave, p2_
  * held. On the state page and in the log (whose end a restart keeps), so the first sitting reads both. */
 #ifdef AEFW_KEEP
 #define NET_STACK_BYTES 10240           /* the matchmaker's question has its own task. 7,392 deep at the most (calculated, without the C library
-                                         * and an interrupt's frame); 8,192 once the chip has read it (docs/LIST-TRY.md R1) */
+                                         * and an interrupt's frame); 8,192 once the chip has read it */
 #else
 #define NET_STACK_BYTES 12288           /* what SATURNET gives the task that asks the matchmaker (saturnet_071.ino:471) and what
                                          * the measuring pages give their secure request (JOB_STACK) */
@@ -872,11 +872,13 @@ esp_err_t aw_mchip_get(httpd_req_t *req)
         if (httpd_resp_send_chunk(req, t, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
             return ESP_FAIL;
         }
-        snprintf(t, sizeof(t), ",\"tx_fail\":{\"lists\":%lu,\"pads\":%lu,\"info\":%lu,\"other\":%lu,\"errno\":%lu},\"unsent\":[%lu,%lu,%lu,%u],\"sent_words\":{\"pads\":%lu,\"left\":%lu,\"no_word\":%lu,\"unknown\":%lu,\"frames\":%lu},\"list_gap_ms\":%lu}",
+        snprintf(t, sizeof(t), ",\"tx_fail\":{\"lists\":%lu,\"pads\":%lu,\"info\":%lu,\"other\":%lu,\"errno\":%lu},\"unsent\":[%lu,%lu,%lu,%u],\"sent_words\":{\"pads\":%lu,\"left\":%lu,\"no_word\":%lu,\"unknown\":%lu,\"frames\":%lu,\"late\":[%lu,%lu,%lu]},\"rssi\":[%ld,%d,%lu],\"list_gap_ms\":%lu}",
                  (unsigned long)help.tx_fail_by[0], (unsigned long)help.tx_fail_by[1], (unsigned long)help.tx_fail_by[2],
                  (unsigned long)help.tx_fail_by[3], (unsigned long)help.tx_errno,
                  (unsigned long)help.pads_most, (unsigned long)help.pads_shut, (unsigned long)help.pads_lost, help.pads_known,
-                 (unsigned long)help.pads_out, (unsigned long)help.pads_left, (unsigned long)help.pads_none, (unsigned long)help.pads_odd, (unsigned long)help.pads_all, (unsigned long)help.list_gap_ms);
+                 (unsigned long)help.pads_out, (unsigned long)help.pads_left, (unsigned long)help.pads_none, (unsigned long)help.pads_odd, (unsigned long)help.pads_all,
+                 (unsigned long)help.word_over[0], (unsigned long)help.word_over[1], (unsigned long)help.word_most,
+                 (long)(help.rssi_n ? help.rssi_sum / (int32_t)help.rssi_n : 0), help.rssi_low, (unsigned long)help.rssi_n, (unsigned long)help.list_gap_ms);
         t[strlen(t) - 1] = 0;
         if (httpd_resp_send_chunk(req, t, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
             return ESP_FAIL;
@@ -885,9 +887,11 @@ esp_err_t aw_mchip_get(httpd_req_t *req)
             const p2_ls_waits_t *w = &help.waits;
             unsigned from = w->last_at, many = w->last_n;
 
-            k = snprintf(t, sizeof(t), ",\"waits\":{\"game\":%lu,\"n\":%lu,\"over\":[%lu,%lu,%lu],\"most_us\":%lu,\"sum_us\":%lu,\"lost\":%lu,\"early\":[%lu,%lu],\"held\":[%d,%d],\"last\":[",
+            k = snprintf(t, sizeof(t), ",\"waits\":{\"game\":%lu,\"n\":%lu,\"over\":[%lu,%lu,%lu],\"most_us\":%lu,\"sum_us\":%lu,\"lost\":%lu,\"early\":[%lu,%lu],\"held\":[%d,%d],\"own\":[%lu,%lu,%lu],\"shut\":[%lu,%lu,%lu,%lu],\"last\":[",
                          (unsigned long)w->game, (unsigned long)w->waits, (unsigned long)w->over[0], (unsigned long)w->over[1],
-                         (unsigned long)w->over[2], (unsigned long)w->most_us, (unsigned long)w->sum_us, (unsigned long)w->lost, (unsigned long)w->early, (unsigned long)w->early_us, p2_ls_waits_held(w, 0), p2_ls_waits_held(w, 50));
+                         (unsigned long)w->over[2], (unsigned long)w->most_us, (unsigned long)w->sum_us, (unsigned long)w->lost, (unsigned long)w->early, (unsigned long)w->early_us, p2_ls_waits_held(w, 0), p2_ls_waits_held(w, 50),
+                         (unsigned long)w->own_over[0], (unsigned long)w->own_over[1], (unsigned long)w->own_most_us,
+                         (unsigned long)w->shut_n, (unsigned long)w->shut_most_us, (unsigned long)w->shut_sum_us, (unsigned long)w->joined);
             for (unsigned i = 0; i < many; i++) {
                 k += snprintf(t + k, sizeof(t) - (size_t)k, "%s[%ld,%lu]", i ? "," : "", (long)w->last[(from + i) % P2_LS_WAITS_KEEP].run,
                               (unsigned long)w->last[(from + i) % P2_LS_WAITS_KEEP].us);
@@ -1203,6 +1207,15 @@ int aw_upload_hold(void)
 
 /* the self-update's question: stricter, for a waiting helper holds memory the update needs, and its console may be back at once */
 int aw_mchip_busy(void) { return aw_upload_hold() || aw_mchip_shell.side.have != AW_SIDE_NONE; }
+
+void aw_mchip_rssi(int dbm)
+{
+#if CONFIG_AW_MODEM_HELPER
+    aw_help_rssi(&help, dbm);
+#else
+    (void)dbm;
+#endif
+}
 
 int32_t aw_mchip_console_ms(uint32_t *frames)
 {

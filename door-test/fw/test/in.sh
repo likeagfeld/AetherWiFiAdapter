@@ -20,7 +20,7 @@ doorbuild) mkdir -p $W/fw $W/d $W/keys; cp -r /t/components /t/door $W/fw/; cd $
   [ -f first.pem ] || { for k in first spare other; do openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out $k.pem 2> /dev/null; done
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=10.0.2.2 -addext subjectAltName=IP:10.0.2.2 -keyout srv.key -out srv.crt 2> /dev/null; cat srv.key srv.crt > srv.pem; }
   mkdir -p h; python3 /t/test/door/keys.py . h; cd $W/fw/door
-  for w in real test; do cp sdkconfig.defaults $W/d/$w.defaults; x=""; [ $w = test ] && { echo CONFIG_ETH_USE_OPENETH=y >> $W/d/$w.defaults; x="-DDG_TEST=1 -DDOOR_TEST=$W/keys/h"; }
+  for w in ${ONLY:-real test}; do cp sdkconfig.defaults $W/d/$w.defaults; x=""; [ $w = test ] && { echo CONFIG_ETH_USE_OPENETH=y >> $W/d/$w.defaults; x="-DDG_TEST=1 -DDOOR_TEST=$W/keys/h"; }
     idf.py -B $W/d/$w -DAEDOOR_WHO=DOOR $x -DSDKCONFIG=$W/d/$w.cfg -DSDKCONFIG_DEFAULTS=$W/d/$w.defaults build > /o/door-$w.log 2>&1 || { grep -B2 -A14 "error\|undefined\|CMake Error\|overflow" /o/door-$w.log | head -80; exit 1; }
     grep -A4 "warning:" /o/door-$w.log | head -30; cp $W/d/$w/aether-wifi-adapter-door.bin /o/thedoor-$w.bin; cp $W/d/$w/aether-wifi-adapter-door.map /o/thedoor-$w.map; cp $W/d/$w/aether-wifi-adapter-door.elf /o/thedoor-$w.elf; done
   python3 -I /t/test/one_rev.py /o/thedoor-real.bin /o/thedoor-only1.bin || exit 1; ls -l /o/thedoor-*.bin; python3 /t/test/closure.py /o/thedoor-real.elf;;
@@ -29,12 +29,14 @@ rbuild) mkdir -p $W/fw $W/r $W/r/h /o/rh; cp -r /t/components /t/testapp /t/door
 import sys
 open(sys.argv[1], "w").write("static const struct { char v[12]; unsigned char sha[32]; unsigned boot_n; unsigned char boot[32]; } br_known[] = {" + ", ".join("{ \"v25.04\", { " + ", ".join("0x%02x" % x for x in open(p, "rb").read()[-32:]) + " }, 0, { 0 } }" for p in ("/o/br-rehearse.bin", "/o/br-rehearse-test.bin")) + "};\n")' $W/fw/door/main/br_rehearse.h
   one() { n=$1; shift; idf.py -B $W/r/$n -DAEDOOR_REHEARSE=1 -DSDKCONFIG=$W/r/$n.cfg -DSDKCONFIG_DEFAULTS=$W/r/$n.defaults "$@" build > /o/rh/$n.log 2>&1 || { grep -B2 -A14 "error\|undefined\|CMake Error\|overflow" /o/rh/$n.log | head -60; exit 1; }; grep -A4 "warning:" /o/rh/$n.log | head -20; cp $W/r/$n/aether-wifi-adapter-*.bin /o/rh/$n.bin; cp $W/r/$n/aether-wifi-adapter-*.elf /o/rh/$n.elf; }
-  cd $W/fw/testapp; cp sdkconfig.defaults $W/r/one-test.defaults; one one-test -DAEDOOR_WHO=ONE -DDG_TEST=1
+  cd $W/fw/testapp; cp sdkconfig.defaults $W/r/one-test.defaults; [ -n "${ONLY:-}" ] || one one-test -DAEDOOR_WHO=ONE -DDG_TEST=1
   cd $W/fw/door; cp sdkconfig.defaults $W/r/door-real.defaults; cp sdkconfig.defaults $W/r/door-test.defaults; echo CONFIG_ETH_USE_OPENETH=y >> $W/r/door-test.defaults
-  one door-test -DAEDOOR_WHO=DOOR -DDG_TEST=1 -DDOOR_TEST=$W/keys/h; one door-real -DAEDOOR_WHO=DOOR; ls -l /o/rh/*.bin;;
-twobuild) mkdir -p $W/fw $W/t /o/two; cp -r /t/components /t/testone $W/fw/; cd $W/fw/testone      # stands in for the full firmware: one file for both layouts
+  [ -n "${ONLY:-}" ] || one door-test -DAEDOOR_WHO=DOOR -DDG_TEST=1 -DDOOR_TEST=$W/keys/h; one door-real -DAEDOOR_WHO=DOOR; ls -l /o/rh/*.bin;;
+twobuild) mkdir -p $W/fw $W/t /o/two; cp -r /t/components /t/testone /t/rehearse $W/fw/; cd $W/fw/testone      # stands in for the full firmware: one file for both layouts
   idf.py -B $W/t -DSDKCONFIG=$W/t.cfg build > /o/two.log 2>&1 || { grep -B2 -A14 "error\|undefined\|CMake Error" /o/two.log | head -70; exit 1; }; grep -A4 "warning:" /o/two.log | head -20
-  cp $W/t/aether-wifi-adapter.bin /o/two/one.bin; cp $W/t/aether-wifi-adapter.elf /o/two/one.elf; cp $W/t/bootloader/bootloader.bin $W/t/partition_table/partition-table.bin /o/two/; ls -l /o/two;;
+  cp $W/t/aether-wifi-adapter.bin /o/two/one.bin; cp $W/t/aether-wifi-adapter.elf /o/two/one.elf; cp $W/t/bootloader/bootloader.bin $W/t/partition_table/partition-table.bin /o/two/
+  mkdir -p /o/rh; idf.py -B $W/trh -DAEDOOR_REHEARSE=1 -DSDKCONFIG=$W/trh.cfg build > /o/tworh.log 2>&1 || { grep -B2 -A14 "error\|undefined\|CMake Error" /o/tworh.log | head -70; exit 1; }; cp $W/trh/aether-wifi-adapter-one.bin /o/rh/two-rh.bin; ls -l /o/two /o/rh/two-rh.bin;;
+starts) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; w=$1; shift; if [ $w = user ]; then cp /o/rh/door-test.bin /o/rh/one-test.bin img/; I=/tmp/img; else I=/o; fi; ZIPS=/z IMG=$I KEYS=$W/keys python3 -u /t/test/one/starts.py $w "$@";;
 rev) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o python3 -u /t/test/qemu/rev.py "$@";;
 two) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o KEYS=$W/keys python3 -u /t/test/one/two.py;;
 one) cd /tmp; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/rehearse/one.py;;
@@ -45,8 +47,11 @@ fullfw) for w in ${1:-rh one}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /
     ninja -C build -j4 app > ninja.log 2>&1 || { grep -B2 -A12 "error\|undefined" ninja.log | head -50; exit 1; }; grep -A4 "aedoor.*warning:\|main/.*warning:" ninja.log | head -20
     cp build/aether-wifi-adapter*.bin /o/rh/full-$w.bin; cp build/aether-wifi-adapter*.elf /o/rh/full-$w.elf; ls -l /o/rh/full-$w.bin
     # the calls the component has to get do get there
-    xtensa-esp32-elf-objdump -d /o/rh/full-$w.elf > /tmp/full.dis; for f in aw_ota_confirm nvs_flash_init nvs_flash_erase httpd_start; do n=$(grep -c "call[x0-9]*.*<__wrap_$f>" /tmp/full.dis); m=$(grep "call[x0-9]*.*<$f>" /tmp/full.dis | wc -l); echo "$f: $n calls to the component, $m past it"; [ $n -gt 0 ] || exit 1; done
+    xtensa-esp32-elf-objdump -d /o/rh/full-$w.elf > /tmp/full.dis; for f in aw_ota_confirm aw_ota_on_trial nvs_flash_init nvs_flash_erase httpd_start; do n=$(grep -c "call[x0-9]*.*<__wrap_$f>" /tmp/full.dis); m=$(grep "call[x0-9]*.*<$f>" /tmp/full.dis | wc -l); echo "$f: $n calls to the component, $m past it"; [ $n -gt 0 ] || exit 1; done
     idf.py -B build size 2>/dev/null | sed -n '/Memory Type/,$p'; done;;
+quiet) export AE_QUIET=/t/test/quiet; for w in rh one; do cd $W/full-$w      # after fullfw: the same source once more for the emulator, with a WiFi driver that does nothing. Never for an adapter
+    idf.py -B quiet -D SDKCONFIG=quiet/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > quiet.log 2>&1 || { tail -30 quiet.log; exit 1; }
+    ninja -C quiet -j4 app > quiet.log 2>&1 || { grep -B2 -A12 "error\|undefined" quiet.log | head -50; exit 1; }; mkdir -p /o/quiet; cp quiet/aether-wifi-adapter*.bin /o/quiet/$w.bin; ls -l /o/quiet/$w.bin; done;;
 home) D=/work/meas; mkdir -p $D/managed_components /o/rh; cp -r /src/door-test/home020/firmware/. $D/; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D       # 0.2.0 as released: the same folder and the same build times as then, so that the bytes can be the same
     idf.py -B build -D SDKCONFIG=build/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > cfg.log 2>&1 || { tail -30 cfg.log; exit 1; }
     SOURCE_DATE_EPOCH=1798358036 ninja -C build -j4 bootloader > ninja0.log 2>&1 && SOURCE_DATE_EPOCH=1798689507 ninja -C build -j4 all > ninja.log 2>&1 || { tail -40 ninja0.log ninja.log; exit 1; }

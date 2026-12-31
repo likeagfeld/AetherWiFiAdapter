@@ -130,7 +130,7 @@ def first(v):
     seq(c, f"{v} never kept", ["BLUERETRO"] * 2); c.untouched(f"{v} first")
 
 def life(v):
-    c = kept(v); r, l = c.power(); ok(r == "FULL" and "##CPU 1 big a constant" in l and re.search(r"Project name: +aether-wifi-adapter\s", l), f"{v} full: {r}", l)
+    c = kept(v); r, l = c.power(); ok(r == "FULL" and "##CPU 1 big a constant" in l and "##FULL runs aether-wifi-adapter " in l, f"{v} full: {r}", l)
     do(c, CONFIRM, "FULL", f"{v} confirm")
     seq(c, f"{v} six quick ones", ["FULL", "FULL", "FULL", "DOOR", "DOOR", "BLUERETRO", "BLUERETRO"]); c.untouched(f"{v} six")
     c.update(); c.orders(KEEP); r, l = c.power(); ok("##DONE DOOR 1" in l, f"{v} second install, keep before the full firmware is there again: {r}", l); c.orders(); seq(c, f"{v} and so not kept", ["BLUERETRO"])

@@ -16,17 +16,17 @@ class Two(Chip):
         for a, b in ((ORDERS, 0x400000), *places): g[a:b] = h[a:b] = b"\0" * (b - a)
         bad = [hex(i) for i in range(0, 0x400000, 4096) if g[i:i + 4096] != h[i:i + 4096]]; ok(not bad, f"{name}: also changed: {bad[:8]} ({len(bad)})")
 say = lambda l, r: (re.findall(r, l) or [None])[-1]
-def run(c, todo, name, who="FULL", how=0, past=()): c.orders(todo, how=how); r, l = c.power(past=past); ok(r == who, f"{name}: {r} instead of {who}", l); print("      ", name, "->", r, re.findall(r"##(?:ONE|NVS|COUNT|UPDATE|OWN|OPEN|ERASE|BUTTON|DOOR|WEB)[^\r\n]*", l), flush=True); return l
+def run(c, todo, name, who="FULL", how=0, past=()): c.orders(todo, how=how); r, l = c.power(past=past); ok(r == who, f"{name}: {r} instead of {who}", l); print("      ", name, "->", r, re.findall(r"##(?:ONE|NVS|COUNT|UPDATE|OWN|OPEN|ERASE|BUTTON|DOOR|WEB|NOT)[^\r\n]*", l), flush=True); return l
 NVS, OD = (0x9000, 0xD000), (0xD000, 0xF000)
 
-step("two slots: settings, start confirmed"); c = Two(); l = run(c, 0, "first start"); ok("here 0 (0)" in l and "##NVS 0" in l and "##COUNT 1 0" in l and "##OWN CONFIRM 0" in l, "first start", l); c.only("first start", NVS)
+step("two slots: settings, start confirmed"); c = Two(); l = run(c, 0, "first start"); ok("here 0 (0)" in l and "##NVS 0" in l and "##COUNT 1 0" in l and "##NOT ON TRIAL" in l, "first start", l); c.only("first start", NVS)
 l = run(c, 0, "second start"); ok("##COUNT 2 0" in l, "the settings are kept", l); c.only("second start", NVS)
 l = run(c, ERASE, "settings erased"); ok("##ERASE 0" in l and "##NVS again 0" in l and "##COUNT 1 0" in l, "erase", l); c.only("erase", NVS)
 step("two slots: update into the second one and back into the first"); size = len(prog); c = Two()
 for to, label, places in ((B, "ota_1", ((B, 0x3D0000),)), (A, "ota_0", ((B, 0x3D0000), (A, B)))):
-    l = run(c, UPDATE, f"update into {label}", how=size); ok(f"##UPDATE into {label}: 0" in l and re.search(rf"##ONE runs {label} here 0 \(0\) state 1", l) and "##OWN CONFIRM 0" in l, f"update into {label}", l)
+    l = run(c, UPDATE, f"update into {label}", how=size); ok(f"##UPDATE into {label}: 0" in l and re.search(rf"##ONE runs {label} here 0 \(0\) state 1", l) and "##OWN CONFIRM 0" in l and "##NOTED 0 try 1, now on trial 0" in l, f"update into {label}: the note's answer arrives", l)
     ok(c.f[to:to + size] == prog, f"{label}: byte for byte"); c.only(label, NVS, OD, *places)
-    for i in range(2): l = run(c, 0, f"{label} stays"); ok(f"##ONE runs {label} here 0 (0) state 2" in l, f"{label} stays", l)
+    for i in range(2): l = run(c, 0, f"{label} stays"); ok(f"##ONE runs {label} here 0 (0) state 2" in l and "##NOT ON TRIAL" in l, f"{label} stays", l)
 ok("##COUNT 8 0" in l, "the settings went along with both updates", l)
 l = run(c, UPDATE | NO_CONFIRM, "update that never confirms", how=size); ok("##ONE runs ota_1 here 0 (0) state 1" in l and "##OWN CONFIRM" not in l.split("state 1")[1], "on trial", l)
 l = run(c, 0, "back in the slot before"); ok("##ONE runs ota_0 here 0 (0) state 2" in l, "rollback", l)
@@ -39,7 +39,7 @@ step("two slots: how it was before (it took the Door for granted): this has to d
 
 one = prog; good = Chip("v1.8.3"); do(good, KEEP, "DOOR", "keep"); good.f[FULL:0x308000] = prog + b"\xff" * (0x308000 - FULL - len(prog)); good.f[0x308000:0x30E000] = b"\xff" * 0x6000
 step("beside the Door: settings, start confirmed"); c = good.copy()
-for i in range(1, 6): l = run(c, 0, f"start {i}"); ok("here 1 (1)" in l and "##NVS 0" in l and f"##COUNT {i} 0" in l and "##OWN CONFIRM" not in l, f"start {i}", l); c.untouched(f"start {i}")
+for i in range(1, 26): l = run(c, 0, f"start {i} in a row"); ok("here 1 (1)" in l and "##NVS 0" in l and f"##COUNT {i} 0" in l and "##OWN CONFIRM" not in l and "##NOTED 0 try 1, now on trial 0" in l, f"start {i}", l); c.untouched(f"start {i}")
 l = run(c, ERASE, "settings erased"); ok("##ERASE 0" in l and "##COUNT 1 0" in l, "erase", l); c.untouched("erase"); ok(c.f[FULL:FULL + size] == prog, "the program itself")
 l = run(c, UPDATE, "asked for an update there"); ok("##UPDATE no slot" in l, "no slot", l); c.untouched("no slot")
 c = good.copy()
@@ -47,7 +47,7 @@ for i in range(3): run(c, NO_CONFIRM, f"never confirmed {i + 1}")
 r, l = c.power(); ok(r == "DOOR", f"after three of those the Door: {r}", l)
 step("beside the Door: what may be written"); c = good.copy(); l = run(c, SCAN, "scan"); o = re.findall(r"##OPEN (\w+)-(\w+)", l); ok(o == [("d000", "f000"), ("308000", "310000")], f"only our own places: {o}", l); ok(c.f[0x9000:0xD000] == c.first[0x9000:0xD000] and c.f[0xF000:0x110000] == c.first[0xF000:0x110000], "BlueRetro after the scan")
 step("beside the Door: the table can't be read"); c = good.copy(); before = bytes(c.f)
-for i in range(3): l = run(c, BAD_TABLE | ERASE, f"bad table {i + 1}"); ok("here 0 (-2)" in l and "##NVS 0" not in l and "##OWN CONFIRM" not in l, "shut", l); ok(c.f[:0x30E000] == before[:0x30E000] and c.f[0x30F000:ORDERS] == before[0x30F000:ORDERS], "something was written")
+for i in range(3): l = run(c, BAD_TABLE | ERASE, f"bad table {i + 1}"); ok("here 0 (-2)" in l and "##NVS 0" not in l and "##OWN CONFIRM" not in l and "##NOTED" not in l, "shut", l); ok(c.f[:0x30E000] == before[:0x30E000] and c.f[0x30F000:ORDERS] == before[0x30F000:ORDERS], "something was written")
 r, l = c.power(); ok(r == "DOOR", f"after three of those the Door: {r}", l)
 c = good.copy(); l = run(c, BAD_TABLE | SCAN, "scan with a bad table"); ok("##OPENED 0 ranges" in l, "nothing is open", l)
 step("beside the Door: POST /api/door"); c = good.copy()

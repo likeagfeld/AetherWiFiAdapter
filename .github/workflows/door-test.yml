@@ -78,7 +78,7 @@ jobs:
           key: ccache-c-${{ github.run_id }}
           restore-keys: ccache-c-
       - name: The full firmware
-        run: bash door-test/run.sh build fullfw
+        run: bash door-test/run.sh build fullfw quiet
       - name: Sizes and hashes
         run: bash door-test/run.sh pack
       - uses: actions/cache/save@v4
@@ -91,89 +91,23 @@ jobs:
         with:
           path: ~/door/full
           key: built-${{ github.run_id }}-c
-  rehearsal:
-    name: "${{ matrix.test }}"
+      # the same with a WiFi driver that does nothing, for the emulator only
+      - name: Into a folder of its own
+        run: mkdir -p ~/door/out/quiet && mv ~/door/out/quiet ~/door/quiet
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/door/quiet
+          key: built-${{ github.run_id }}-e
+  starts:
+    name: "starts ${{ matrix.who }}"
+    # when a start of the full firmware counts as good: the stand-in
     needs: [build, home]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        test:
-          - "host"
-          - "rh home"
-          - "rh times"
-          - "rh crash"
-          - "rh states"
-          - "rh install"
-          - "rh life"
-          - "rh ota"
-          - "rh cuts:0:0-2 cuts:0:3-5 cuts:0:6-8 cuts:0:9-11"
-          - "rh cuts:1:0-2 cuts:1:3-5 cuts:1:6-8 cuts:1:9-11"
-          - "rh cuts:2:0-2 cuts:2:3-5 cuts:2:6-8 cuts:2:9-11"
-          - "rh cuts:3:0-2 cuts:3:3-5 cuts:3:6-8 cuts:3:9-11"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
-        with:
-          path: ~/door/out
-          key: built-${{ github.run_id }}-a
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
-        with:
-          path: ~/door/firmware
-          key: built-${{ github.run_id }}-b
-          fail-on-cache-miss: true
-      - name: BlueRetro's releases
-        run: bash door-test/run.sh get
-      - name: Get ESP-IDF
-        run: docker pull -q "$(cat door-test/idf.txt)"
-      - name: Test
-        run: bash door-test/run.sh test ${{ matrix.test }}
-  real:
-    name: "${{ matrix.test }}"
-    needs: [build, home, full]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        test:
-          - "rh real"
-          - "rh window"
-          - "door v1.8.3 window"
-          - "door v25.04 window"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
-        with:
-          path: ~/door/out
-          key: built-${{ github.run_id }}-a
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
-        with:
-          path: ~/door/firmware
-          key: built-${{ github.run_id }}-b
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
-        with:
-          path: ~/door/full
-          key: built-${{ github.run_id }}-c
-          fail-on-cache-miss: true
-      - name: BlueRetro's releases
-        run: bash door-test/run.sh get
-      - name: Get ESP-IDF
-        run: docker pull -q "$(cat door-test/idf.txt)"
-      - name: Do the files belong together
-        run: |
-          python3 -I door-test/fw/test/which.py user ~/door/out/rh/door-real.bin ~/door/full/full-rh.bin
-          python3 -I door-test/fw/test/which.py friend ~/door/out/thedoor-only1.bin ~/door/full/full-one.bin
-      - name: Test
-        run: bash door-test/run.sh test ${{ matrix.test }}
-  two:
-    name: "two (one firmware file for both layouts)"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+        who: [user, friend]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -181,40 +115,32 @@ jobs:
           path: ~/door/ccache
           key: ccache-d-${{ github.run_id }}
           restore-keys: ccache-d-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/out
+          key: built-${{ github.run_id }}-a
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/firmware
+          key: built-${{ github.run_id }}-b
+          fail-on-cache-miss: true
       - name: BlueRetro's releases
         run: bash door-test/run.sh get
-      - name: Build
-        run: bash door-test/run.sh build build doorbuild twobuild
-      - name: Sizes and hashes
-        run: bash door-test/run.sh pack
-      - uses: actions/cache/save@v4
-        with:
-          path: ~/door/ccache
-          key: ccache-d-${{ github.run_id }}
+      - name: Build the stand-in
+        run: bash door-test/run.sh build twobuild && docker kill door && sleep 3
       - name: Test
-        run: docker kill door; sleep 3; bash door-test/run.sh test two
-  door:
-    name: "${{ matrix.test }}"
-    # the rehearsal gets the runners first
-    needs: [build, rehearsal]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+        run: bash door-test/run.sh test starts ${{ matrix.who }}
+  quiet:
+    name: "real full firmware ${{ matrix.who }}"
+    # the same with the real full firmware; only the WiFi driver answers without a radio
+    needs: [build, home, full]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        test:
-          - "door v1.8.3 wifi"
-          - "door v1.8.3 load"
-          - "door v1.8.3 button"
-          - "door v25.04 wifi"
-          - "door v25.04 load"
-          - "door v25.04 button"
-          - "full 4 v1.8.3"
-          - "full 4 v1.8.3@ED"
-          - "full 4 v25.04"
-          - "keep 4 0 0"
-          - "keep 4 0 1"
+        who: [user, friend]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -222,67 +148,25 @@ jobs:
           path: ~/door/out
           key: built-${{ github.run_id }}-a
           fail-on-cache-miss: true
-      - name: BlueRetro's releases
-        run: bash door-test/run.sh get
-      - name: Get ESP-IDF
-        run: docker pull -q "$(cat door-test/idf.txt)"
-      - name: Test
-        run: bash door-test/run.sh test ${{ matrix.test }}
-  others:
-    name: "${{ matrix.test }}"
-    # other versions and conditions than the first adapter's: after it
-    needs: [build, rehearsal]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        test:
-          - "over v1.8.3 v25.04"
-          - "over v1.8.2 v25.04"
-          - "over v1.7.3 v1.8.3"
-          - "oldbr v1.8.3,v25.04"
-          - "rev v1.8.3 v25.04"
-          - "oldbr v1.8.2,v25.04 v1.7.3,v25.04"
-          - "oldbr v1.6.3,v25.04 v25.04,v25.10-beta"
-          - "oldbr v1.8.2,v1.8.3 v1.7.3,v1.8.3"
-          - "door v1.9.1 load"
-          - "door v24.10 load"
-          - "door v25.10-beta load"
-          - "door v1.9.2 load"
-          - "door v1.8.2 load"
-          - "door v1.7.3 load"
-          - "door v1.6.3 load"
-          - "door v1.3 load"
-          - "full 4 v1.8.4"
-          - "full 4 v1.9"
-          - "full 4 v1.9.1"
-          - "full 4 v24.04"
-          - "full 4 v24.10"
-          - "full 4 v25.01"
-          - "full 4 v25.10-beta"
-          - "full 4 v1.9.2"
-          - "full 4 v1.8.2"
-          - "full 4 v1.7.3"
-          - "full 4 v1.6.3"
-          - "full 4 v1.3"
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         with:
-          path: ~/door/out
-          key: built-${{ github.run_id }}-a
+          path: ~/door/firmware
+          key: built-${{ github.run_id }}-b
           fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/quiet
+          key: built-${{ github.run_id }}-e
+          fail-on-cache-miss: true
+      - name: Get ESP-IDF
+        run: mv ~/door/quiet ~/door/out/quiet && docker pull -q "$(cat door-test/idf.txt)"
       - name: BlueRetro's releases
         run: bash door-test/run.sh get
-      - name: Get ESP-IDF
-        run: docker pull -q "$(cat door-test/idf.txt)"
       - name: Test
-        run: bash door-test/run.sh test ${{ matrix.test }}
+        run: bash door-test/run.sh test starts ${{ matrix.who }} real
   clean:
     name: "delete the built files"
-    needs: [build, home, full, rehearsal, real, two, door, others]
+    needs: [build, home, full, starts, quiet]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

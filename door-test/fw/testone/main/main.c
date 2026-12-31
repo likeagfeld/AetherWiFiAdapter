@@ -23,7 +23,14 @@
 unsigned long todo;
 extern int dg_here;
 
-void aw_ota_confirm(void);          /* firmware.c: a file of its own, as in the full firmware, else the component would not get the call */
+int aw_ota_confirm(void), aw_ota_on_trial(void);        /* firmware.c: a file of its own, as in the full firmware, else the component would not get the calls */
+/* as aw_upd.c does it: only a version on trial is noted as good, and again until it worked */
+static void note(void)
+{
+    if (todo & NEVER_HOME) { printf("##TRIAL %d\n", aw_ota_on_trial()); return; }
+    if (!aw_ota_on_trial()) { printf("##NOT ON TRIAL\n"); return; }
+    for (int i = 1; i <= 3; i++) { int bad = aw_ota_confirm(); printf("##NOTED %d try %d, now on trial %d\n", bad, i, aw_ota_on_trial()); if (!bad) return; }
+}
 /* the table can't be read, or is a stranger's */
 int __real_dg_layout(const dg_ops *f);
 int __wrap_dg_layout(const dg_ops *f) { return todo & BAD_TABLE ? 0 : __real_dg_layout(f); }
@@ -71,7 +78,7 @@ static void net(void)
     esp_eth_config_t ec = ETH_DEFAULT_CONFIG(esp_eth_mac_new_openeth(&mc), esp_eth_phy_new_dp83848(&pc));
     ESP_ERROR_CHECK(esp_eth_driver_install(&ec, &card)); ESP_ERROR_CHECK(esp_netif_attach(i, esp_eth_new_netif_glue(card))); ESP_ERROR_CHECK(esp_eth_start(card)); esp_register_shutdown_handler(card_stop);
     c.max_uri_handlers = 1; unsigned before = esp_get_free_heap_size(); ESP_ERROR_CHECK(httpd_start(&s, &c)); ESP_ERROR_CHECK(httpd_register_uri_handler(s, &u));       /* the component's own page does not take the firmware's room */
-    printf("##WEB %u\n", before - (unsigned)esp_get_free_heap_size());
+    printf("##WEB %u at %d ms\n", before - (unsigned)esp_get_free_heap_size(), (int)(esp_timer_get_time() / 1000));
 }
 static int hold(int from, int secs, int online) { int r = 0; for (int i = from; i < secs; i++) r |= aedoor_button(1, online); return r | aedoor_button(0, online); }
 static void button(void)
@@ -93,10 +100,12 @@ void app_main(void)
     esp_ota_get_state_partition(run, &st); int64_t t = esp_timer_get_time(); int here = aedoor_here();
     printf("\n##ONE runs %s here %d (%d) state %d, looked %u us, heap %d\n", run ? run->label : "-", here, dg_here, (int)st, (unsigned)(esp_timer_get_time() - t), (int)(heap - esp_get_free_heap_size()));
     settings();
-    if (!(todo & NO_CONFIRM)) aw_ota_confirm();
+    if (!(todo & NO_CONFIRM)) note();
     if ((todo & UPDATE) && st != ESP_OTA_IMG_PENDING_VERIFY) update(o.cut_how);
     if (todo & SCAN) scan();
     if (todo & BUTTON) button();
     if (todo & NET) net();
     printf("##DONE FULL 0\n"); fflush(stdout);
+    if ((todo & NET) && !(todo & CRASH_15)) { vTaskDelay(pdMS_TO_TICKS(13000)); printf("##TIMER STACK %u never used\n", (unsigned)uxTaskGetStackHighWaterMark(xTaskGetHandle("esp_timer"))); fflush(stdout); }
+    if (todo & CRASH_15) { vTaskDelay(pdMS_TO_TICKS(15000 - esp_timer_get_time() / 1000)); printf("##CRASH\n"); fflush(stdout); abort(); }
 }

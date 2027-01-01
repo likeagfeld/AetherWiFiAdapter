@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aw_back.h"
 #include "aw_mchip.h"
 #include "aw_net.h"
 #include "aw_offer.h"
@@ -12,7 +13,16 @@
 #include "aw_self_ca.h"         /* made by the build: the roots the file's server may hang on */
 #include "aw_self_keys.h"       /* made by the build: the public halves of the two signing keys */
 #include "aw_upload.h"
+#if __has_include("aedoor.h")     /* built with the Door's component: this file may run beside BlueRetro */
+#include "aedoor.h"
+#include "dg_core.h"
+#include "esp_flash.h"
+#define WITH_DOOR 1
+#else
+#define WITH_DOOR 0
+#endif
 #include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -36,6 +46,7 @@ static ae_upd_state_t state;
 static aw_self_when_t when;
 static aw_self_in_t in;
 static aw_offer_t offer;
+static aw_back_t back;                          /* two slots of our own: locked, it only says so. Beside BlueRetro: with the Door */
 static aw_trial_t trial;
 static uint8_t watched;                         /* this start of a new version has the watchdog on the main task */
 static volatile uint8_t image, dialling;        /* the image comes in; a dial waits for the look to be over */
@@ -201,6 +212,9 @@ static void look_task(void *arg)
         n.confirmed = 1;                        /* aw_self_tick asked for that */
         p = (aw_self_port_t){NULL, c_connect, c_send, c_read, c_close, c_stop, c_room, c_now, c_sig, c_save, *aw_ota_self_ops(), c_found, c_part};
         r = aw_self_run(w, &p, &n, &state);
+        if (r == AW_SELF_THERE) {
+            aw_offer_there(&offer, w->ch.version);
+        }
         free(w);
     }
     ESP_LOGI(TAG, "%s (%d; memory free %lu before, %lu at its lowest while reading, %lu after; stack bytes never used: %lu)", aw_self_text(r), r,
@@ -263,27 +277,111 @@ static void note(const char *when_)
     ESP_LOGI(TAG, "this version is %s: %s, %lu us", bad ? "NOT NOTED as good" : "good", when_, (unsigned long)(esp_timer_get_time() - t));
 }
 
-int aw_upd_dial(void)
+void aw_upd_no_dial(void) { dialling = 0; }
+
+const char *aw_newer_version(void) { return aw_offer_newer(&offer); }     /* for /api/status (aw_httpd.c) */
+
+int aw_upd_dial(int stands, int32_t since_ms)
 {
     static uint32_t since;
+    static uint8_t looked;
     uint32_t n;
+    int due;
 
     if (!dialling) {
         since = now_ms();
         dialling = 1;
     }
     if (when.running && want != 2 && now_ms() - since < 1000) {     /* a name's lookup cannot be broken off: the call goes first then */
+        looked = 1;
         return 0;
     }
-    if (now_ms() - since > 20) {
+    if (looked && now_ms() - since > 20) {
         ESP_LOGI(TAG, "the dial waited %lu ms for the look to end", (unsigned long)(now_ms() - since));
     }
+    looked = 0;
     (void)aw_mchip_console_ms(&n);
-    if (aw_trial_dial(&trial, aw_wifi_rssi() != 0, aw_httpd_running(), n)) {
+    due = aw_trial_dial(&trial, aw_wifi_rssi() != 0, aw_httpd_running(), n, stands, since_ms);
+    if (due > 0) {
         note("the Saturn dials");
+    }
+    if (due != 0) {
+        return 0;                               /* after the note too: the dial may have been taken back while it was written */
     }
     dialling = 0;
     return 1;
+}
+
+#if WITH_DOOR
+/* The original BlueRetro's version as it stands in its own file; "": there is none that could be read */
+static void orig_version(char to[33])
+{
+    esp_app_desc_t d;
+    const size_t n = offsetof(esp_app_desc_t, version) + sizeof(d.version);
+
+    to[0] = 0;
+    if (esp_flash_read(NULL, &d, DG_FACTORY + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t), n) == ESP_OK &&
+        d.magic_word == ESP_APP_DESC_MAGIC_WORD) {
+        memcpy(to, d.version, sizeof(d.version));
+        to[sizeof(d.version)] = 0;
+    }
+}
+
+/* Only the original, and only as far as the Door's component goes: it checks, it writes, and it asks for itself whether a call is up */
+static void back_do(int what)
+{
+    static uint8_t checking;
+
+    if (checking && aedoor_back_state() != AEDOOR_BACK_CHECKING) {
+        checking = 0;
+        aw_back_done(&back, aedoor_back_state() == AEDOOR_BACK_READY ? 0 : AW_SELF_BAD_IMAGE);
+    }
+    if (what == AW_BACK_CHECK) {
+        checking = aedoor_back_check() == 0;
+        if (!checking) {
+            aw_back_done(&back, AW_SELF_NO_ROOM);
+        }
+    }
+    if (what == AW_BACK_GO) {
+        ESP_LOGW(TAG, "the Saturn asked: back to BlueRetro");
+        if (aedoor_back() == 0) {
+            esp_restart();
+        }
+        ESP_LOGE(TAG, "that did not work, this firmware stays");
+        aw_back_done(&back, AW_SELF_FLASH);
+    }
+}
+#endif
+
+/* The console's AT%I? and AT%B lines: what this adapter is, how its WiFi stands, and beside BlueRetro the way back to it */
+static void back_tick(void)
+{
+    const char *m = aw_wifi_mode();
+    aw_back_list_t *old;
+    int what;
+
+    if (aw_mchip_modem.back_line == NULL) {
+#if WITH_DOOR
+        if (aedoor_here()) {
+            char v[33];
+
+            orig_version(v);
+            aw_back_init(&back, esp_app_get_description()->version, 'B', v);
+            back.state = AW_BACK_IDLE;          /* no list of other versions yet: it is not looked for */
+        } else
+#endif
+        aw_back_init(&back, esp_app_get_description()->version, aw_ota_slot_size() != 0 ? 'C' : '?', "");
+        aw_mchip_modem.back = &back;
+        __sync_synchronize();
+        aw_mchip_modem.back_line = aw_back_line;
+    }
+    back.wifi = !strcmp(m, "home") ? 2 : !strcmp(m, "joining") ? 1 : !strcmp(m, "setup") ? 0 : 3;
+    what = aw_back_turn(&back, aw_mchip_busy(), &old);
+#if WITH_DOOR
+    back_do(what);
+#else
+    (void)what;
+#endif
 }
 
 void aw_upd_tick(int up)
@@ -291,6 +389,7 @@ void aw_upd_tick(int up)
     static uint8_t asked;
     uint32_t t = now_ms(), n;
     int32_t ago = aw_mchip_console_ms(&n);
+    int rssi = aw_wifi_rssi();
 
     if (aw_trial_second(&trial, up, aw_upload_hold())) {
         note("up for a while");
@@ -312,8 +411,10 @@ void aw_upd_tick(int up)
         aw_self_want(&when);
         asked = 1;
     }
+    back_tick();
     in.on = on;
-    in.joined = aw_wifi_rssi() != 0;
+    in.joined = rssi != 0;
+    aw_mchip_rssi(rssi);
     in.confirmed = !trial.on;
     in.busy = busy_now() != 0;
     in.any = ago >= 0;

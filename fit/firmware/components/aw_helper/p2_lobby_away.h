@@ -18,6 +18,7 @@
                                               seat and start are held (LOAD_HOLD_S, h:299) */
 #define P2_RECONNECT_SAY_US  8000000u      /* a held console is said to be reconnecting once away this long
                                               (RECONNECT_SAY_S, h:300) */
+#define P2_RETURN_SAY_US     90000000u     /* ... on its way back from a game this long (RETURN_SAY_S, Rudger's 01631a75) */
 #define P2_ABSENT_NEVER      0xFFFFu       /* INFO's absent seconds: never on the call yet (h:152) */
 
 /* INFO's lobby flags and last byte, the bits decided here (L_*, h:149-151; X_*, h:153-158). */

@@ -129,6 +129,9 @@ static esp_err_t h_index(httpd_req_t *req)
     return httpd_resp_send(req, index_html_start, (ssize_t)(index_html_end - index_html_start - 1));
 }
 
+/* chip/aw_upd.c's, where the firmware updates itself */
+__attribute__((weak)) const char *aw_newer_version(void) { return ""; }
+
 #if CONFIG_AW_MODEM
 #include "aw_mchip.h"
 #endif
@@ -156,6 +159,7 @@ static esp_err_t h_status(httpd_req_t *req)
         aw_port_snapshot(0, &p);
     }
     s.version = d->version;
+    s.update = aw_newer_version();
     s.variant = "net";
     s.mode = aw_wifi_mode();
     s.ssid = ssid;
@@ -496,6 +500,7 @@ static esp_err_t h_meas_slot(httpd_req_t *req) { return guard(req, true) ? aw_me
 #if CONFIG_AW_MODEM
 #include "aw_mchip.h"
 static esp_err_t h_modem(httpd_req_t *req) { return guard(req, true) ? aw_mchip_get(req) : ESP_OK; }
+static esp_err_t h_calls(httpd_req_t *req) { return guard(req, true) ? aw_mchip_calls(req) : ESP_OK; }
 static esp_err_t h_modem_reset(httpd_req_t *req) { return guard(req, true) ? aw_mchip_reset(req) : ESP_OK; }
 static esp_err_t h_modem_end(httpd_req_t *req) { return guard(req, true) ? aw_mchip_end(req) : ESP_OK; }
 static esp_err_t h_modem_wait(httpd_req_t *req) { return guard(req, true) ? aw_mchip_wait(req) : ESP_OK; }
@@ -566,6 +571,7 @@ void aw_httpd_start(void)
 #endif
 #if CONFIG_AW_MODEM
         {.uri = "/api/modem", .method = HTTP_GET, .handler = h_modem},
+        {.uri = "/api/calls", .method = HTTP_GET, .handler = h_calls},
         {.uri = "/api/modem/reset", .method = HTTP_POST, .handler = h_modem_reset},
         {.uri = "/api/modem/end", .method = HTTP_POST, .handler = h_modem_end},
         {.uri = "/api/modem/wait", .method = HTTP_POST, .handler = h_modem_wait},

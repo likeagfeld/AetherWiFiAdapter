@@ -27,6 +27,19 @@ static int is_pads(int kind) { return kind == P2_D_LS_IN || kind == P2_D_LS_BUND
 /* The counter of our datagram (p2_dgram.h: mark, type, sender's id[8], counter). */
 static uint32_t pads_counter(const uint8_t *d) { return (uint32_t)d[13] << 24 | (uint32_t)d[14] << 16 | (uint32_t)d[15] << 8 | d[16]; }
 
+/* How long the driver's word stayed away: from the first that waits, or its word before, to this one. */
+static void word_waited(aw_help_t *h, uint32_t ms)
+{
+    uint32_t d = ms - h->word_ms;
+
+    h->word_over[0] += d >= 40u;
+    h->word_over[1] += d >= 90u;
+    if (d > h->word_most) {
+        h->word_most = d;
+    }
+    h->word_ms = ms;
+}
+
 /* The driver keeps their order, so the word of one says that those before it are gone too: a word that never came
  * leaves the count wrong only until the next. The one being handed over right now is not in pads_out yet. */
 void aw_help_left(aw_help_t *h, const uint8_t *f, size_t n)
@@ -44,6 +57,7 @@ void aw_help_left(aw_help_t *h, const uint8_t *f, size_t n)
             }
             for (; (int32_t)(out - k) >= 0; k++) {
                 if (h->pads_ctr[k % AW_PADS_RING] == c) {
+                    word_waited(h, (uint32_t)aefw_now_ms(h->fw));
                     h->pads_none += k - h->pads_left;
                     h->pads_left = k + 1;
                     return;
@@ -58,6 +72,17 @@ void aw_help_left(aw_help_t *h, const uint8_t *f, size_t n)
 /* How many pads' datagrams wait in the driver. A driver that never says "sent" is asked nothing: 0, as before. When
  * its word stays away for PADS_WAIT_MS, one more round goes out beside those that wait; they stay counted, so that
  * a silent radio's queue does not grow for good. After PADS_DUMB rounds in a row it counts as one that never says. */
+void aw_help_rssi(aw_help_t *h, int dbm)
+{
+    if (h->game && dbm < 0 && dbm > -128) {
+        if (!h->rssi_n || dbm < h->rssi_low) {
+            h->rssi_low = (int8_t)dbm;
+        }
+        h->rssi_sum += dbm;
+        h->rssi_n++;
+    }
+}
+
 #define PADS_WAIT_MS 100u
 #define PADS_DUMB    20u
 static int core_unsent(void *x)
@@ -104,6 +129,9 @@ static void core_udp(void *x, const uint8_t ip[4], uint16_t port, const uint8_t 
 
     if (is_pads(kind)) {
         h->pads_ctr[h->pads_out % AW_PADS_RING] = pads_counter(d);      /* before it is handed over: its word may come first */
+        if (h->pads_out == h->pads_left) {
+            h->word_ms = (uint32_t)aefw_now_ms(h->fw);
+        }
     }
     if (aefw_udp_send(h->fw, a, port, d, n) < 0) {
         h->tx_errno = (uint32_t)errno;
@@ -299,7 +327,7 @@ static void lent(aw_help_t *h, const char *what, size_t n)
 static void waits_said(aw_help_t *h)
 {
     const p2_ls_waits_t *w = &h->waits;
-    char line[288];
+    char line[352];
 
     if (w->game == h->waits_told) {
         return;
@@ -308,7 +336,81 @@ static void waits_said(aw_help_t *h)
     snprintf(line, sizeof(line), "waits of game %lu: %lu, over 2 ms %lu, over 8 ms %lu, over 16.7 ms %lu, longest %lu us, together %lu us, pictures lost %lu; before run %d: %lu, longest %lu us; reserve in runs: lowest %d, usual %d",
              (unsigned long)w->game, (unsigned long)w->waits, (unsigned long)w->over[0], (unsigned long)w->over[1], (unsigned long)w->over[2],
              (unsigned long)w->most_us, (unsigned long)w->sum_us, (unsigned long)w->lost, P2_LS_WAITS_EARLY, (unsigned long)w->early, (unsigned long)w->early_us, p2_ls_waits_held(w, 0), p2_ls_waits_held(w, 50));
+    say(h, line);    snprintf(line, sizeof(line), "own pads of game %lu: pauses from 40 ms %lu, from 90 ms %lu, longest %lu us; held for the radio %lu, longest %lu us, together %lu us; left with a newer one %lu; the driver's word late from 40 ms %lu, from 90 ms %lu, longest %lu ms",
+             (unsigned long)w->game, (unsigned long)w->own_over[0], (unsigned long)w->own_over[1], (unsigned long)w->own_most_us, (unsigned long)w->shut_n,
+             (unsigned long)w->shut_most_us, (unsigned long)w->shut_sum_us, (unsigned long)w->joined, (unsigned long)h->word_over[0], (unsigned long)h->word_over[1], (unsigned long)h->word_most);
     say(h, line);
+}
+/* Which disc our console plays, as that disc says it itself: told when it changes. The same two numbers go to the other helpers (p2_vers_send_disc). */
+static void disc_said(aw_help_t *h)
+{
+    const p2_vers_t *v = &h->core->rooms.vers;
+    char line[112];
+
+    if (v->disc_game == h->disc[0] && v->disc.files == h->disc[1] && v->disc.whole == h->disc[2]) {
+        return;
+    }
+    h->disc[0] = v->disc_game;
+    h->disc[1] = v->disc.files;
+    h->disc[2] = v->disc.whole;
+    if (h->disc[0]) {                       /* a new call's helper knows of none yet */
+        snprintf(line, sizeof(line), "the Saturn signed on: match %08lX, disc %08lX, build %08lX", (unsigned long)h->disc[0], (unsigned long)h->disc[1], (unsigned long)h->disc[2]);
+        say(h, line);
+    }
+}
+/* The game that begins is played with that disc; its record keeps it until the next game. */
+void aw_help_disc_game(aw_help_t *h) { memcpy(h->disc_fig, h->disc, sizeof(h->disc_fig)); }
+void aw_help_disc_line(const aw_help_t *h, char *out, size_t cap)
+{
+    snprintf(out, cap, "disc of game %lu: match %08lX, disc %08lX, build %08lX", (unsigned long)h->fig.game, (unsigned long)h->disc_fig[0], (unsigned long)h->disc_fig[1], (unsigned long)h->disc_fig[2]);
+}
+/* The figures of a game (aw_fig.h): what runs is asked a few times a second, and each new round trip to the partner's helper once. */
+static void figs(aw_help_t *h, uint32_t ms)
+{
+    p2_core_t *c = h->core;
+    int on = c->ls.on && c->ls.active, other = c->ls.c.src == 0;
+    p2_ls_fig_t x;
+    aw_fig_now_t f;
+    uint16_t rtt;
+
+    if (on && !h->fig_on) {
+        aw_fig_new(&h->fig);
+        aw_help_disc_game(h);
+        h->fig_at = P2_LS_RTT_ALL;
+        while (p2_core_ls_rtt(c, other, &h->fig_at, &rtt)) {    /* those of the lobby are not this game's */
+        }
+        h->fig_ms = ms - AW_HELP_FIG_MS;
+    }
+    h->fig_on = (uint8_t)on;
+    if (!on || ms - h->fig_ms < AW_HELP_FIG_MS || !p2_ls_fig(&c->ls, &x)) {
+        return;
+    }
+    h->fig_ms = ms;
+    f.run = x.run;
+    f.mode = x.mode;
+    f.seats = x.seats;
+    f.src = x.src;
+    f.host = x.host;
+    f.naks = x.naks;
+    for (int k = 0; k < 2; k++) {
+        f.n[k] = x.n[k];
+        f.ask_ms[k] = x.ask_ms[k];
+    }
+    aw_fig_step(&h->fig, ms, &f);
+    while (p2_core_ls_rtt(c, other, &h->fig_at, &rtt)) {
+        aw_fig_ms(&h->fig.peer, rtt);
+    }
+}
+static void figs_said(aw_help_t *h)
+{
+    char line[600];
+
+    if (h->fig.game != h->fig_told && aw_fig_line(&h->fig, line, sizeof(line))) {
+        h->fig_told = h->fig.game;
+        say(h, line);
+        aw_help_disc_line(h, line, sizeof(line));
+        say(h, line);
+    }
 }
 static void *save_take(aw_help_t *h, size_t need, size_t *got)
 {
@@ -388,6 +490,7 @@ static void ls_give(void *x, void *mem)
         h->ls_given++;                  /* the rule goes with the next turn: the last ask is long ago (aw_help_step) */
         lent(h, "ls block", 0);
         waits_said(h);
+        figs_said(h);
     }
 }
 
@@ -895,6 +998,9 @@ void aw_help_step(aw_help_t *h, uint64_t now_us)
     if (h->read_us && h->now_us - h->read_us > h->away_us[h->game]) {
         h->away_us[h->game] = (uint32_t)(h->now_us - h->read_us);
     }
+    if (h->read_us && h->fig_on) {
+        aw_fig_late(&h->fig, (uint32_t)(h->now_us - h->read_us));
+    }
     h->read_us = h->now_us;
     (void)aefw_step(h->fw);                     /* the datagrams go to on_dgram */
     if (h->ls_rule && !h->ls && h->now_us - h->ls_ask_us > LS_ASK_US) {
@@ -902,8 +1008,15 @@ void aw_help_step(aw_help_t *h, uint64_t now_us)
     }
     ls_room(h);
     h->plays = (h->core->ls.on && h->core->ls.active) || h->core->relay_mode;
+    disc_said(h);
+    figs(h, (uint32_t)(h->now_us / 1000u));
     game = h->plays || h->ls_rule;
     if (game != h->game) {
+        if (game) {                             /* figures of the last game, or the one that runs */
+            h->word_over[0] = h->word_over[1] = h->word_most = h->rssi_n = 0;
+            h->rssi_sum = 0;
+            h->rssi_low = 0;
+        }
         h->game = (uint8_t)game;
         (void)aefw_game(h->fw, game);
     }

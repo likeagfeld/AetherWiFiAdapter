@@ -61,6 +61,7 @@
 #endif
 #define AW_MODEM_PLUS_QUIET_MS 800u /* +++ and this much silence: back to commands (modem.h:90) */
 
+enum { AW_MODEM_HANG_COMMAND = 1, AW_MODEM_HANG_FRESH, AW_MODEM_HANG_DROPPED };    /* ATH; its program started anew; its carrier bit went down */
 enum { AW_MODEM_DOWN = 0, AW_MODEM_UP = 1, AW_MODEM_CUT = 2 }; /* the network side's link (modem.h:32-33) */
 
 /* How a dial is answered. Both ways have worked in an emulator.
@@ -74,6 +75,7 @@ enum { AW_MODEM_DOWN = 0, AW_MODEM_UP = 1, AW_MODEM_CUT = 2 }; /* the network si
  *   No match: "NO CARRIER". An "ata" sent after the RING goes to the other console as call bytes. */
 enum { AW_MODEM_U_NONE = 0, AW_MODEM_U_READY, AW_MODEM_U_RUNS, AW_MODEM_U_DONE, AW_MODEM_U_FAILED };
 enum { AW_MODEM_AS_SATURNET = 0, AW_MODEM_AS_TUNNEL = 1 };
+struct aw_back;
 
 /* Smaller places where Rudger's daemon (at_modem.py) and SATURNET answer a line differently. Off is SATURNET.
  * Kept over aw_modem_fresh; set after aw_modem_init. On after init: AW_MODEM_Q_PREFIX and AW_MODEM_Q_DIAL_SPACE
@@ -88,6 +90,7 @@ typedef struct {
     uint32_t high;              /* the most ever held */
 } aw_modem_q_t;
 
+#define AW_MODEM_WAITS 13u      /* 0, 1, 2-3, 4-7, ... 1024-2047, 2048 bytes */
 typedef struct {
     /* console side and tick only */
     uint8_t reply[AW_MODEM_REPLY];
@@ -107,6 +110,9 @@ typedef struct {
     char upd_ver[16];           /* changed only while upd is 0 */
     volatile uint8_t upd_ask;   /* the console's: 1 install, 2 restart; the network side clears it */
     uint8_t upd_later;          /* AT%U=L: nothing is offered until the power goes */
+    /* AT%I?, AT%B: the way back to BlueRetro: aw_back_line and its aw_back_t. NULL: they are lines like any other */
+    int (*back_line)(struct aw_back *b, const char *line, int call, void (*say)(void *o, const char *s), void *o);
+    struct aw_back *back;
     uint8_t mode;               /* AW_MODEM_AS_*: kept over aw_modem_fresh; set after aw_modem_init */
     uint32_t last_rx_ms, dial_ms;
     /* shared with the network side */
@@ -115,12 +121,14 @@ typedef struct {
     volatile uint8_t done;      /* network side: nothing more will come of this dial (mCorta) */
     volatile uint8_t link;      /* network side: AW_MODEM_DOWN, _UP, _CUT (mEnlace) */
     volatile uint8_t hang;      /* the console wants the call ended (mCuelga) */
+    volatile uint8_t hang_by;   /* why: AW_MODEM_HANG_*; set before `hang` */
     volatile uint32_t calls;    /* one more with every dial (mLlamada) */
     char number[AW_MODEM_NUMBER];
     aw_modem_q_t to_console, to_net;
     uint8_t down_buf[AW_MODEM_QUEUE_DOWN], up_buf[AW_MODEM_QUEUE_UP];
     /* counters, for a status page */
     uint32_t lines, dials, connects, rings, no_carriers, to_net_dropped, to_console_dropped;
+    uint32_t waits[2][AW_MODEM_WAITS];  /* visits that found so many bytes waiting: [0] for the console, [1] for the network; only counted up */
 } aw_modem_t;
 
 void aw_modem_init(aw_modem_t *m);

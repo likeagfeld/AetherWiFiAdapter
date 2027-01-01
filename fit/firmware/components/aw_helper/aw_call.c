@@ -15,6 +15,12 @@
 static const char DS[] = "<dataSplit>", PS[] = "<packetSplit>";    /* r:162 */
 
 static uint32_t now_of(aw_call_t *c) { return c->port.now_ms(CTX); }
+static void tap(aw_call_t *c, int what, const uint8_t *d, unsigned n)
+{
+    if (c->tap != NULL) {
+        c->tap(c->tap_ctx, what, d, n);
+    }
+}
 static int is_digit(char ch) { return ch >= '0' && ch <= '9'; }
 
 void aw_call_init(aw_call_t *c, const aw_call_port_t *port)
@@ -188,12 +194,44 @@ static int same_call(const aw_call_t *c, const aw_modem_t *m)
     return aw_modem_waits(m) == c->waiting && aw_call_room(m->number) == c->room;
 }
 
+/* The waiting console is still there for it. SATURNET waits on when the console took its dial back or was told NO CARRIER (r:157), and
+ * whoever asks then is connected to nobody. The same number dialled again within AW_CALL_GAVE_UP_MS keeps the place, with its full time. */
+static int still_waits(aw_call_t *c, const aw_modem_t *m)
+{
+#if AW_CALL_GAVE_UP_MS
+    if (m->dialled && m->calls != c->calls_done && same_call(c, m)) {
+        c->calls_done = m->calls;
+        c->wait_from_ms = now_of(c);
+    }
+    if (m->dialled) {
+        c->gone = 0;
+    } else if (!c->gone) {
+        c->gone = 1;
+        c->gone_ms = now_of(c);
+    }
+    return !c->gone || now_of(c) - c->gone_ms < AW_CALL_GAVE_UP_MS;
+#else
+    (void)c;
+    (void)m;
+    return 1;
+#endif
+}
+
 /* ---- a call's end: r:290-294 */
 static int finish(aw_call_t *c, aw_modem_t *m, uint8_t end)
 {
     c->port.udp_close(CTX);
     c->end = end;
     c->ends++;
+    if (c->leaving && end == AW_CALL_END_HUNG_UP) {
+        c->how = AW_CALL_HOW_LEFT;
+    }
+    for (int i = 0; c->state == AW_CALL_GAME && i < c->hist_n; i++) {
+        if (!c->hist[i].out) {
+            c->never_out++;
+        }
+    }
+    tap(c, AW_CALL_TAP_END, NULL, 0);
     if (c->leaving) {                                   /* the dial the modem holds now may be somebody else's */
         if (m->calls == c->calls_done) {
             aw_modem_net_done(m);
@@ -201,10 +239,16 @@ static int finish(aw_call_t *c, aw_modem_t *m, uint8_t end)
         c->state = AW_CALL_IDLE;
         return c->state;
     }
+#if AW_CALL_GAVE_UP_MS
+    if (m->calls == c->calls_done) {    /* a dial that came meanwhile is a call of its own: it is not told NO CARRIER for this one */
+        aw_modem_net_done(m);
+    }
+#else                                   /* as SATURNET, for the comparison with it */
     aw_modem_net_done(m);
     if (same_call(c, m)) {              /* what the game dialled again meanwhile was the same call */
         c->calls_done = m->calls;
     }
+#endif
     c->state = AW_CALL_IDLE;
     c->wake_ms = now_of(c) + 20;
     return c->state;
@@ -227,7 +271,7 @@ static int stun_begin(aw_call_t *c)
     aw_call_stun_request(c->q, rnd);
     while (c->port.udp_recv(CTX, c->scratch, 256) > 0) {   /* what was left from before */
     }
-    c->port.udp_send(CTX, c->stun_ip, AW_CALL_STUN_PORT, c->q, 20);
+    (void)c->port.udp_send(CTX, c->stun_ip, AW_CALL_STUN_PORT, c->q, 20);
     c->stun_ms = now_of(c);
     return 1;
 }
@@ -278,6 +322,7 @@ static int ask(aw_call_t *c, const char *action, int with_port, int *status)
     c->scratch[AW_CALL_SCRATCH - 1] = 0;
     c->asked_ms = now_of(c);
     c->asked = 1;
+    tap(c, AW_CALL_TAP_ANSWER, (const uint8_t *)action, *status > 0 ? (unsigned)*status : 0u);
     return 1;
 }
 static void to_ask(aw_call_t *c, uint8_t state)
@@ -287,7 +332,27 @@ static void to_ask(aw_call_t *c, uint8_t state)
 }
 
 /* ---- the game: r:165-226 */
-static void game_send(aw_call_t *c, const uint8_t *d, int n) { c->port.udp_send(CTX, c->peer_ip, c->peer_port, d, n); }
+static int game_send(aw_call_t *c, const uint8_t *d, int n)     /* 1: taken. Upstream does not look at it; here it is counted, no more */
+{
+    int why = c->port.udp_send(CTX, c->peer_ip, c->peer_port, d, n);
+
+    if (why != 0 && c->refused_run == 0) {
+        c->stuck_ms = now_of(c);
+    }
+    if ((why != 0 || c->refused_run) && now_of(c) - c->stuck_ms > c->stuck_most) {
+        c->stuck_most = now_of(c) - c->stuck_ms;
+    }
+    if (why == 0) {
+        c->refused_run = 0;
+        return 1;
+    }
+    c->refused++;
+    c->refused_why = why;
+    if (++c->refused_run > c->refused_most) {
+        c->refused_most = c->refused_run;
+    }
+    return 0;
+}
 static int find(const uint8_t *b, int n, const char *s, int l)     /* r:163 */
 {
     for (int i = 0; i + l <= n; i++) {
@@ -311,9 +376,16 @@ static void game_start(aw_call_t *c, aw_modem_t *m, const uint8_t ip[4], uint16_
     c->ping_sent_ms = 0;
     c->ping_last = -1;
     c->down = c->up = c->rescued = c->gaps = c->pings_lost = 0;
+    if (AW_CALL_GAVE_UP_MS) {
+        c->calls_done = m->calls;       /* whatever number stands now, this game answers it */
+    }
+    c->refused = c->refused_run = c->refused_most = c->never_out = 0;
+    c->refused_why = 0;
+    c->stuck_most = 0;
     aw_modem_net_up(m);
     c->state = AW_CALL_GAME;
-    game_send(c, (const uint8_t *)"OPEN_SHIRO", 10);
+    tap(c, AW_CALL_TAP_MATCH, NULL, 0);
+    (void)game_send(c, (const uint8_t *)"OPEN_SHIRO", 10);
 }
 static void game_packet(aw_call_t *c, aw_modem_t *m, int n)
 {
@@ -322,7 +394,7 @@ static void game_packet(aw_call_t *c, aw_modem_t *m, int n)
     int nt = 0;
 
     if (n == 10 && !memcmp(p, "PING_SHIRO", 10)) {
-        game_send(c, (const uint8_t *)"PONG_SHIRO", 10);
+        (void)game_send(c, (const uint8_t *)"PONG_SHIRO", 10);
         return;
     }
     if (n == 10 && !memcmp(p, "PONG_SHIRO", 10)) {
@@ -364,12 +436,34 @@ static void game_packet(aw_call_t *c, aw_modem_t *m, int n)
                 if (i) {
                     c->rescued++;
                 }
-                aw_modem_net_put(m, p + tr[i].i, (unsigned)tr[i].n);   /* what does not fit is lost, as upstream */
+                tap(c, AW_CALL_TAP_DOWN, p + tr[i].i, aw_modem_net_put(m, p + tr[i].i, (unsigned)tr[i].n));   /* what does not fit is lost, as upstream */
                 c->down += (uint32_t)tr[i].n;
                 c->next = tr[i].num + 1;
             }
         }
     }
+}
+/* the newest piece and the ones before it, twice (r:196-207). 1: the network took it */
+static int game_out(aw_call_t *c)
+{
+    uint8_t *p = c->scratch;
+    int n = 0;
+
+    for (int i = 0; i < c->hist_n; i++) {
+        if (i) {
+            memcpy(p + n, PS, 13);
+            n += 13;
+        }
+        memcpy(p + n, c->hist[i].b, c->hist[i].n);
+        n += c->hist[i].n;
+        n += snprintf((char *)p + n, 24, "%s%lu", DS, (unsigned long)c->hist[i].num);
+    }
+    if (!game_send(c, p, n)) {
+        return 0;
+    }
+    (void)game_send(c, p, n);
+    c->hist[0].out = 1;
+    return 1;
 }
 /* 0: goes on; else how it ended */
 static int game_step(aw_call_t *c, aw_modem_t *m)
@@ -380,11 +474,19 @@ static int game_step(aw_call_t *c, aw_modem_t *m)
         int something = 0, k, n;
 
         if (m->hang) {
+            c->how = m->hang_by;
             return AW_CALL_END_HUNG_UP;
         }
         if ((int32_t)(t - c->port.seen_ms(CTX)) > AW_CALL_AWAY_MS) {
+            c->how = AW_CALL_HOW_AWAY;
             return AW_CALL_END_HUNG_UP;
         }
+#if AW_CALL_GAVE_UP_MS
+        if (!m->carrier && !m->ringing &&
+            ((int32_t)(t - c->port.seen_ms(CTX)) > AW_CALL_UNSEEN_MS || !still_waits(c, m))) {    /* matched, and no console takes the call */
+            return AW_CALL_END_GAVE_UP;
+        }
+#endif
         if (t - c->heard_ms > AW_CALL_SILENT_MS) {
             return AW_CALL_END_SILENT;
         }
@@ -393,36 +495,29 @@ static int game_step(aw_call_t *c, aw_modem_t *m)
                 c->ping_last = -1;
                 c->pings_lost++;
             }
-            game_send(c, (const uint8_t *)"PING_SHIRO", 10);
+            (void)game_send(c, (const uint8_t *)"PING_SHIRO", 10);
             c->ping_sent_ms = c->ping_ms = t;
             c->ping_open = 1;
         }
-        k = (int)aw_modem_net_get(m, fresh, AW_CALL_CHUNK);
+        /* A piece the network did not take is tried again at the next turn, and what the console sends meanwhile waits in the modem's
+         * queue, as the tunnel program waits until it can send. SATURNET goes on: more than AW_CALL_HISTORY such pieces in a row were
+         * lost for good, and the last one before a silence came only with the console's next byte */
+        k = c->hist_n && !c->hist[0].out ? 0 : (int)aw_modem_net_get(m, fresh, AW_CALL_CHUNK);
         if (k) {
-            uint8_t *p = c->scratch;
-
+            tap(c, AW_CALL_TAP_UP, fresh, (unsigned)k);
+            c->up += (uint32_t)k;
             for (int i = AW_CALL_HISTORY - 1; i > 0; i--) {
                 c->hist[i] = c->hist[i - 1];
             }
             memcpy(c->hist[0].b, fresh, (size_t)k);
             c->hist[0].n = (uint8_t)k;
+            c->hist[0].out = 0;
             c->hist[0].num = c->num++;
             if (c->hist_n < AW_CALL_HISTORY) {
                 c->hist_n++;
             }
-            n = 0;
-            for (int i = 0; i < c->hist_n; i++) {
-                if (i) {
-                    memcpy(p + n, PS, 13);
-                    n += 13;
-                }
-                memcpy(p + n, c->hist[i].b, c->hist[i].n);
-                n += c->hist[i].n;
-                n += snprintf((char *)p + n, 24, "%s%lu", DS, (unsigned long)c->hist[i].num);
-            }
-            game_send(c, p, n);
-            game_send(c, p, n);
-            c->up += (uint32_t)k;
+        }
+        if (c->hist_n && !c->hist[0].out && game_out(c)) {
             something = 1;
         }
         n = c->port.udp_recv(CTX, c->scratch, AW_CALL_SCRATCH - 1);
@@ -487,6 +582,9 @@ int aw_call_step(aw_call_t *c, aw_modem_t *m)
             c->waiting = (uint8_t)aw_modem_waits(m);
             c->room = aw_call_room(m->number);
             c->end = AW_CALL_END_NONE;
+            c->dial_ms = now;
+            c->how = 0;
+            tap(c, AW_CALL_TAP_DIAL, NULL, 0);
             if (!c->port.online(CTX)) {
                 return finish(c, m, AW_CALL_END_OFFLINE);
             }
@@ -534,16 +632,22 @@ int aw_call_step(aw_call_t *c, aw_modem_t *m)
             to_ask(c, c->waiting ? AW_CALL_ASK_WAIT : AW_CALL_ASK_MATCH);
             break;
         case AW_CALL_ASK_MATCH:
+            if (AW_CALL_MATCH_FOR_MS && (!m->dialled || m->calls != c->calls_done)) {   /* the console gave up between two questions */
+                return finish(c, m, AW_CALL_END_GAVE_UP);
+            }
             if (!ask(c, "match", 1, &status)) {
                 return c->state;
             }
-            if (status != 200) {
-                return finish(c, m, AW_CALL_END_SERVER);
+            if (status == 200 && aw_call_opponent((const char *)c->scratch, ip, &port)) {
+                game_start(c, m, ip, port);
+                break;
             }
-            if (!aw_call_opponent((const char *)c->scratch, ip, &port)) {
-                return finish(c, m, AW_CALL_END_NOBODY_WAITS);
+            /* The one who waits may dial a moment later: asked again, as the tunnel program does (its do_netlink: 10 s) */
+            if (c->asked_ms + AW_CALL_ASK_EVERY_MS - c->dial_ms < AW_CALL_MATCH_FOR_MS) {
+                to_ask(c, AW_CALL_ASK_MATCH);
+                break;
             }
-            game_start(c, m, ip, port);
+            return finish(c, m, status == 200 ? AW_CALL_END_NOBODY_WAITS : AW_CALL_END_SERVER);
             break;
         case AW_CALL_ASK_WAIT:
             if (!ask(c, "wait", 1, &status)) {
@@ -560,7 +664,7 @@ int aw_call_step(aw_call_t *c, aw_modem_t *m)
             if (now_of(c) - c->stun_ms < 1000 && stun_poll(c, 0) == 0) {
                 return c->state;
             }
-            if (c->port.online(CTX) && same_call(c, m) &&
+            if (still_waits(c, m) && c->port.online(CTX) && same_call(c, m) &&
                 (int32_t)(now_of(c) - c->port.seen_ms(CTX)) < AW_CALL_UNSEEN_MS && now_of(c) - c->wait_from_ms < AW_CALL_WAIT_MAX_MS) {
                 to_ask(c, AW_CALL_ASK_STATUS);
             } else {
@@ -568,6 +672,10 @@ int aw_call_step(aw_call_t *c, aw_modem_t *m)
             }
             break;
         case AW_CALL_ASK_STATUS:
+            if (AW_CALL_GAVE_UP_MS && (!still_waits(c, m) || !same_call(c, m))) {
+                to_ask(c, AW_CALL_ASK_TIMEOUT);
+                break;
+            }
             if (!ask(c, "status", 0, &status)) {
                 return c->state;
             }
@@ -588,7 +696,8 @@ int aw_call_step(aw_call_t *c, aw_modem_t *m)
             if (!ask(c, "timeout", 0, &status)) {
                 return c->state;
             }
-            return finish(c, m, AW_CALL_END_NOBODY_CAME);
+            /* NO CARRIER after the modem's own time is no giving up */
+            return finish(c, m, c->gone && c->gone_ms - m->dial_ms < 2u * AW_MODEM_NO_PEER_MS ? AW_CALL_END_GAVE_UP : AW_CALL_END_NOBODY_CAME);
         case AW_CALL_GAME:
             r = game_step(c, m);
             if (!r) {

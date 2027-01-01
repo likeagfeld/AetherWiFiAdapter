@@ -3,7 +3,7 @@
 #include "aw_offer.h"
 #include <string.h>
 
-int aw_offer_found(aw_offer_t *o, const char *version, int quiet)
+static void name(aw_offer_t *o, const char *version)
 {
     size_t n = strlen(version);
 
@@ -11,10 +11,23 @@ int aw_offer_found(aw_offer_t *o, const char *version, int quiet)
     if (n < sizeof(o->ver) && strspn(version, "0123456789.") == n) {
         memcpy(o->ver, version, n + 1);
     }
+}
+
+int aw_offer_found(aw_offer_t *o, const char *version, int quiet)
+{
+    name(o, version);
     o->known = 1;
     o->percent = 0;
     return o->asked || quiet;
 }
+
+void aw_offer_there(aw_offer_t *o, const char *version)
+{
+    name(o, version);
+    o->only = 1;
+}
+
+const char *aw_offer_newer(const aw_offer_t *o) { return o->only || (o->known && !o->installed) ? o->ver : ""; }
 
 void aw_offer_part(aw_offer_t *o, uint32_t got, uint32_t size)
 {
@@ -34,6 +47,7 @@ void aw_offer_done(aw_offer_t *o, int r)
         o->installed = 1;
     } else if (aw_self_worked(r) && r != AW_SELF_READY) {
         o->known = 0;                   /* nothing (more) to install from there */
+        o->only = o->only && r == AW_SELF_THERE;
     }
     if (asked) {
         o->failed = (uint8_t)(r == AW_SELF_INSTALLED ? 0 : r);
@@ -82,10 +96,13 @@ int aw_trial_second(aw_trial_t *t, int up, int call)
     return t->good_s >= AW_TRIAL_GOOD_S && !call;
 }
 
-int aw_trial_dial(aw_trial_t *t, int home, int page, uint32_t frames)
+int aw_trial_dial(aw_trial_t *t, int home, int page, uint32_t frames, int stands, int32_t since_ms)
 {
-    if (!t->on || t->tried || !home || !page || frames == 0) {
+    if (!t->on || t->tried || !home || !page || frames == 0 || !stands) {
         return 0;
+    }
+    if (since_ms < AW_TRIAL_QUIET_MS) {
+        return -1;
     }
     t->tried = 1;
     return 1;

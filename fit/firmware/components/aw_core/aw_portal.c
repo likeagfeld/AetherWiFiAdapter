@@ -243,7 +243,7 @@ int aw_portal_status_json(char *out, size_t cap, const aw_status_t *s)
         return -1;
     }
     n = snprintf(out, cap,
-                 "{\"product\":\"Aether WiFi Adapter\",\"version\":\"%s\",\"variant\":\"%s\",\"mode\":\"%s\","
+                 "{\"product\":\"Aether WiFi Adapter\",\"version\":\"%s\",\"update\":\"%s\",\"variant\":\"%s\",\"mode\":\"%s\","
                  "\"ssid\":\"%s\",\"pass_set\":%s,\"ip\":\"%s\",\"rssi\":%d,\"bssid\":\"%s\",\"channel\":%d,\"ap\":\"%s\",\"helper\":\"%s\","
                  "\"admin_set\":%s,\"pending_restart\":%s,\"uptime_s\":%lu,"
                  "\"port\":{\"linked\":%s,\"awake\":%s,\"mode\":%d,\"last_contact_ms\":%ld,\"frames\":%lu,"
@@ -251,7 +251,7 @@ int aw_portal_status_json(char *out, size_t cap, const aw_status_t *s)
                  "\"down_ok\":%lu,\"down_bytes\":%lu,\"down_resent\":%lu,\"dropped\":%lu,\"knocks\":%lu,"
                  "\"sleeps\":%lu,\"worst_answer_us\":%lu.%lu,\"up_per_s\":%lu,\"down_per_s\":%lu},"
                  "\"fw\":{\"slot\":\"%s\",\"slot_size\":%lu,\"image_size\":%lu}}",
-                 s->version, s->variant, s->mode, ssid, s->pass_set ? "true" : "false", s->ip ? s->ip : "",
+                 s->version, s->update ? s->update : "", s->variant, s->mode, ssid, s->pass_set ? "true" : "false", s->ip ? s->ip : "",
                  s->rssi, s->bssid ? s->bssid : "", s->channel, ap, helper, s->admin_set ? "true" : "false", s->pending_restart ? "true" : "false",
                  (unsigned long)s->uptime_s, s->port_linked ? "true" : "false", s->port_awake ? "true" : "false",
                  s->port_mode, (long)s->last_contact_ms, (unsigned long)s->frames, (unsigned long)s->steps,

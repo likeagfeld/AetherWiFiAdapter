@@ -78,9 +78,9 @@ static size_t get_blob(const char *key, void *out, size_t cap)
 
 void aw_store_get_str(const char *key, char *out, size_t cap)
 {
-    size_t n = get_blob(key, out, cap - 1);
+    size_t n = get_blob(key, out, cap);     /* its closing 0 is stored with it: a text that just fits comes back whole */
 
-    out[n] = 0;
+    out[n < cap ? n : cap - 1] = 0;
 }
 
 bool aw_store_get_admin(uint8_t blob[AW_ADMIN_BLOB])

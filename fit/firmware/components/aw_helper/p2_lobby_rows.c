@@ -146,7 +146,7 @@ static void row_where(const p2_self_t *me, const p2_peer_t *p, int switching, in
     *where = w;
     *game = p->game;
     if (lobby && linked && (p->xflags & P2_X_RETURNING)) {
-        *where = P2_W_RETURNING;
+        *where = p->xflags & P2_X_RECONNECTING ? P2_W_RECONNECTING : P2_W_RETURNING;
         *game = 0;
     } else if (lobby && linked && (p->xflags & P2_X_RECONNECTING) && idle) {
         *where = P2_W_RECONNECTING;

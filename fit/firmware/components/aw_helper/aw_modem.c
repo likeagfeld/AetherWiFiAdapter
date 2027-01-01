@@ -15,6 +15,7 @@
 #endif
 
 /* ---- the two call queues: one side fills, the other empties (m:23-30) */
+typedef char waits_reach_the_queues[(AW_MODEM_QUEUE_DOWN <= 1 << (AW_MODEM_WAITS - 1) && AW_MODEM_QUEUE_UP <= AW_MODEM_QUEUE_DOWN) ? 1 : -1];
 static unsigned q_held(const aw_modem_q_t *q) { return (unsigned)(q->in - q->out); }
 typedef char aw_modem_down_is_a_power_of_two[(AW_MODEM_QUEUE_DOWN & (AW_MODEM_QUEUE_DOWN - 1)) == 0 ? 1 : -1];
 typedef char aw_modem_up_is_a_power_of_two[(AW_MODEM_QUEUE_UP & (AW_MODEM_QUEUE_UP - 1)) == 0 ? 1 : -1];
@@ -55,7 +56,7 @@ static void result(aw_modem_t *m, const char *s)
 }
 
 /* m:42: the call's state is gone; a call that is up is to be ended by the network side */
-static void finish(aw_modem_t *m)
+static void finish(aw_modem_t *m, uint8_t by)
 {
     m->carrier = 0;
     m->ringing = 0;
@@ -66,6 +67,9 @@ static void finish(aw_modem_t *m)
         m->dialled = 0;
     }
     if (m->link == AW_MODEM_UP) {
+        if (!m->hang) {
+            m->hang_by = by;
+        }
         m->hang = 1;
     }
 }
@@ -145,12 +149,26 @@ static int offer(aw_modem_t *m, const char *l, int n)
     return 1;
 }
 
+/* AT%I?, AT%B?, AT%B=, AT%BP?: aw_back.h answers. 0: another line */
+static void back_say(void *m, const char *s) { say((aw_modem_t *)m, s); }
+static int back(aw_modem_t *m, const char *l)
+{
+    if (m->back_line == NULL || (!starts(l, "AT%I") && !starts(l, "AT%B"))) {
+        return 0;
+    }
+    if ((unsigned)(m->reply_in + AW_MODEM_REPLY - m->reply_out) % AW_MODEM_REPLY + 360u >= AW_MODEM_REPLY) {    /* AW_BACK_SAY: the ring has no check */
+        result(m, "ERROR");                         /* it asks on before it has read */
+        return 1;
+    }
+    return m->back_line(m->back, l, m->carrier || m->link == AW_MODEM_UP, back_say, m);
+}
+
 static void command(aw_modem_t *m, uint32_t now_ms, const char *l, int n)
 {
     int d = -1;
 
     m->lines++;
-    if (offer(m, l, n)) {
+    if (offer(m, l, n) || back(m, l)) {
         return;
     }
     if (starts(l, "AT%K?") || (starts(l, "AT%K=") && n > 5 && n - 5 < (int)sizeof(m->kept))) {     /* ours; SATURNET says OK, or dials if the text has a D and a digit: ask first */
@@ -230,7 +248,7 @@ static void command(aw_modem_t *m, uint32_t now_ms, const char *l, int n)
         return;
     }
     if (starts(l, "ATH") || starts(l, "ATZ")) {     /* m:61 */
-        finish(m);
+        finish(m, AW_MODEM_HANG_COMMAND);
     }
     if (has_later(l, "E0")) {                       /* m:62-63 */
         m->echo = 0;
@@ -294,8 +312,22 @@ void aw_modem_rx(aw_modem_t *m, uint32_t now_ms, uint8_t c)
     }
 }
 
+/* At every visit, before it takes its piece: one count each way, no loop. AW_NO_WAITS leaves it out, to measure what it costs. */
+static inline void visit(aw_modem_t *m)
+{
+#ifndef AW_NO_WAITS
+    uint32_t down = m->to_console.in - m->to_console.out, up = m->to_net.in - m->to_net.out;
+
+    m->waits[0][down ? 32u - (unsigned)__builtin_clz(down) : 0u]++;     /* never more than the queue: 2048 is place 12 */
+    m->waits[1][up ? 32u - (unsigned)__builtin_clz(up) : 0u]++;
+#else
+    (void)m;
+#endif
+}
+
 void aw_modem_tick(aw_modem_t *m, uint32_t now_ms)
 {
+    visit(m);
     if (m->dialled && m->link == AW_MODEM_UP && aw_modem_waits(m)) {      /* m:86: the waiting side rings */
         m->dialled = 0;
         m->rings++;
@@ -324,7 +356,7 @@ void aw_modem_tick(aw_modem_t *m, uint32_t now_ms)
         }
     }
     if (m->carrier && !m->placing && m->link != AW_MODEM_UP && !q_held(&m->to_console)) { /* m:89: the far side ended it */
-        finish(m);
+        finish(m, AW_MODEM_HANG_COMMAND);
         m->no_carriers++;
         result(m, "NO CARRIER");
     }
@@ -332,13 +364,13 @@ void aw_modem_tick(aw_modem_t *m, uint32_t now_ms)
         m->data = 0;
         m->plus = 0;
         if (m->placing) {                           /* left before the match: no other word follows */
-            finish(m);
+            finish(m, AW_MODEM_HANG_COMMAND);
         }
         result(m, "OK");
     }
     if (m->dialled && (m->done || now_ms - m->dial_ms > (m->held ? AW_MODEM_HELD_MS : (aw_modem_waits(m) ? 2u : 1u) * AW_MODEM_NO_PEER_MS))) { /* m:91 */
         if (m->placing) {
-            finish(m);
+            finish(m, AW_MODEM_HANG_COMMAND);
         }
         m->dialled = 0;
         m->no_carriers++;
@@ -370,13 +402,13 @@ void aw_modem_fresh(aw_modem_t *m)                  /* m:121-126 */
     m->reply_in = m->reply_out = 0;
     m->line_n = 0;
     m->dialled = 0;
-    finish(m);
+    finish(m, AW_MODEM_HANG_FRESH);
 }
 
 void aw_modem_console_dropped(aw_modem_t *m)        /* m:134 */
 {
     if (m->carrier) {
-        finish(m);
+        finish(m, AW_MODEM_HANG_DROPPED);
     }
 }
 

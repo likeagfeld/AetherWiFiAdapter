@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "aw_call.h"
+#include "aw_calls.h"
 #include "aw_door.h"
 #include "aw_side.h"
 #include "aw_wire.h"
@@ -35,7 +36,13 @@ typedef struct {
     void (*call_free)(void *ctx, aw_call_t *c);
     void (*game)(void *ctx, int running);                           /* aefw_game: a classic game has the cable */
     const aw_call_port_t *call_port;
+    /* The calls' record: memory for it, all 0, or NULL: too little is free, the call goes on without one. Given back before the helper is
+     * made: the pointer is taken out under the page's lock, then freed. NULL, NULL: no record is kept. */
+    aw_calls_t *(*rec_make)(void *ctx);
+    void (*rec_free)(void *ctx, aw_calls_t **at);
 } aw_shell_port_t;
+
+enum { AW_SHELL_REC_NO_CALL = 0, AW_SHELL_REC_KEPT, AW_SHELL_REC_NO_MEMORY, AW_SHELL_REC_HELPER };    /* what became of the record */
 
 typedef struct {
     aw_shell_port_t port;
@@ -45,9 +52,13 @@ typedef struct {
     aw_call_t *call;
     struct p2_core *core;
     uint64_t now_us;
-    uint32_t seen_calls, call_ends;
-    uint8_t door_up, game, waited;
+    uint32_t seen_calls, call_ends, asked_ms;
+    uint8_t door_up, game, waited, asked;
     volatile uint8_t end_game;              /* the page asked for it */
+    uint32_t now_ms;
+    aw_calls_t *calls;                      /* the last two classic calls; NULL: none is kept, rec_why says why */
+    uint32_t dial_at;
+    uint8_t rec_why;
     uint32_t doors, games, taken_back;      /* counters */
 } aw_shell_t;
 
@@ -57,6 +68,10 @@ void aw_shell_stay(aw_shell_t *sh, uint32_t ms);
 /* A dial that comes before the network does (after a start): 1: do not step yet, it stands. Made without the network a helper
  * would have no address for as long as it lives. The modem's own time and a typed byte end it as ever. */
 int aw_shell_waits(aw_shell_t *sh, int net_up);
+/* The dial has to wait for something else: one that is taken back meanwhile is over, aw_shell_waits ends it. */
+void aw_shell_hold(aw_shell_t *sh);
+/* The page's words for rec_why; NULL: there is a record. */
+const char *aw_shell_no_record(uint8_t why);
 void aw_shell_step(aw_shell_t *sh, uint32_t now_ms, uint64_t now_us);
 /* The helper core's con_send: bytes for the console (game: paced). 1 taken, 0 not held. */
 int aw_shell_con_send(aw_shell_t *sh, const uint8_t *d, size_t n, int game);

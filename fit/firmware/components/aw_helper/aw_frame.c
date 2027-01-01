@@ -73,6 +73,8 @@ uint8_t aw_frame_open(aw_frame_t *f, aw_modem_t *m, uint32_t now_ms)
         f->bad++;
     }
     f->n = 0;
+    f->was_told = f->told;                          /* a frame that ends half-way says nothing, and the next nothing of the one before it */
+    f->told = 0;
     aw_modem_tick(m, now_ms);                       /* m:86-91 */
     f->over = 0;
     if (f->recut) {
@@ -174,6 +176,11 @@ static int close_frame(aw_frame_t *f, aw_modem_t *m, uint32_t now_ms, int n)
         f->carried = f->fresh = f->again = 1;       /* the oldest first: its program may have had it, this one says nothing of that */
         return AW_FRAME_GOOD;
     }
+    if (f->kind && f->was_told) {
+        f->asked++;
+        f->not_got += ((f->up[1] << 1 ^ f->was_told) & 0x80) != 0;
+    }
+    f->told = f->kind && f->down[2] && ((f->up[1] << 1 ^ f->down[1]) & 0x80) ? (uint8_t)((f->down[1] & 0x80) | 1) : 0;  /* not when it says that it has them */
     f->fresh = f->carried = 0;
     if (!(f->up[1] & 1) && aw_modem_carrier(m) && !(k == 16 && f->up[4] == 'P')) { /* m:134 */
         aw_modem_console_dropped(m);

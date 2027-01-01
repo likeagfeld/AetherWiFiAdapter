@@ -67,12 +67,17 @@ typedef struct {
     char req[384];
     uint8_t buf[1024];
     uint8_t missing;            /* the answer was a 404 */
+    char *to;                   /* where a small text goes */
     char file[AW_SELF_FILE_MAX + 1];
 } aw_self_t;                            /* taken from the heap for the look, given back after it */
 
 /* One look, start to end, in the caller's own task. now->in_call is asked of p->stop. Returns what it came to; only
  * AW_SELF_INSTALLED changed what starts next. */
 int aw_self_run(aw_self_t *w, const aw_self_port_t *p, const ae_upd_now_t *now, ae_upd_state_t *st);
+/* The same connection for other signed files (aw_back.h): a fresh w, then one address at a time. 0, or why not. */
+void aw_self_begin(aw_self_t *w, const aw_self_port_t *p);
+int aw_self_get(aw_self_t *w, const char *url, uint32_t want, uint32_t most, int (*sink)(aw_self_t *, const uint8_t *, size_t));
+int aw_self_get_text(aw_self_t *w, const char *url, char *to, uint32_t most);      /* w->got: its bytes */
 const char *aw_self_text(int result);   /* for the page, a short plain line */
 int aw_self_worked(int result);         /* the look itself was answered: the next one is hours away */
 

@@ -12,6 +12,7 @@ p2_core_lan
 p2_core_leave
 p2_core_lists_lend
 p2_core_ls_lend
+p2_core_ls_rtt
 p2_core_ls_shell
 p2_core_mm_done
 p2_core_mm_take
@@ -25,12 +26,14 @@ p2_core_session_end
 p2_core_step
 p2_core_stun_server
 p2_core_sync_edge
+p2_ls_ask_runs
 p2_ls_back_to_room
 p2_ls_begin_host
 p2_ls_ctl_pad
 p2_ls_datagram
 p2_ls_delay_mode
 p2_ls_end
+p2_ls_fig
 p2_ls_from_saturn
 p2_ls_go
 p2_ls_init

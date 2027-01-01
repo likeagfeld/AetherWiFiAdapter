@@ -37,6 +37,7 @@
 #include <stdint.h>
 #include "aefw.h"
 #include "p2_core.h"
+#include "aw_fig.h"
 #include "aw_live.h"
 #include "aw_shell.h"
 
@@ -44,6 +45,8 @@
 
 #define AW_HELP_URL_MAX  160u   /* the matchmaker's URL without the question */
 #define AW_HELP_BODY_MAX 1024u  /* its answer (the simulator's shell holds as much) */
+
+#define AW_HELP_FIG_MS 20u      /* the figures are looked at so often in a game */
 
 typedef struct {
     void *ctx;
@@ -116,6 +119,10 @@ typedef struct {
     uint32_t pads_none, pads_odd, pads_all;     /* the WiFi task's figures: pads that left without a word of their own; words for a pad we do not know; words for any frame */
     uint32_t pads_seen, pads_ms, pads_pass;     /* pads_left as last looked at; when that moved, or the first was taken; those up to here are not waited for */
     uint32_t pads_most, pads_shut, pads_lost;   /* figures: the most at once; looks that found the radio full; counts given up */
+    uint32_t word_ms, word_over[2], word_most;  /* this game: when the driver last gave its word, or the first was taken; waits for it of 40 and of 90 ms or more; the longest */
+    int32_t rssi_sum;                           /* this game, one look a second (aw_help_rssi) */
+    uint32_t rssi_n;
+    int8_t rssi_low;
     uint8_t pads_known, pads_dumb;              /* the driver says when one has left; counts given up in a row */
     uint32_t list_ms, list_gap_ms;              /* a room list left; the longest between two while a game runs (2 s is the rule: a guest gives up at 10) */
     size_t ls_lent;                             /* the session block held now; 0: none */
@@ -123,6 +130,11 @@ typedef struct {
     uint32_t ls_taken, ls_given;                /* blocks taken for a game, given back */
     uint32_t ls_not_yet, ls_none;               /* asks answered "not yet" (a secure request was open); refused */
     uint32_t waits_told;                        /* the game whose waits the log has */
+    aw_fig_t fig;                               /* the last game's figures, or of the one that runs */
+    uint32_t fig_ms, fig_told;
+    uint16_t fig_at;                            /* the partner's round trips taken so far */
+    uint8_t fig_on;
+    uint32_t disc[3], disc_fig[3];              /* what our console's disc said of itself: its match's number, its checksum, its build's (0: it said none); the last game's */
     p2_ls_waits_t waits;                        /* our console's waits in the last game or the one that runs */
     uint32_t save_none;                         /* no memory for a save, or for the place of one */
     uint32_t saves_taken, saves_given;
@@ -164,6 +176,8 @@ void aw_help_console_bytes(void *ctx, uint64_t now_us, const uint8_t *d, size_t 
 void aw_help_game(void *ctx, int running);      /* the shell's: a classic game has the cable (aefw_game) */
 /* The driver sent this frame (its headers and all): from its own task. A pad's datagram is known by our mark. */
 void aw_help_left(aw_help_t *h, const uint8_t *frame, size_t n);
+/* The signal's strength in dBm, 0: none; from any one task, about once a second. Counted while a game runs. */
+void aw_help_rssi(aw_help_t *h, int dbm);
 /* Every turn, before or after aw_shell_step. Does nothing while no helper is made. */
 void aw_help_step(aw_help_t *h, uint64_t now_us);
 #ifdef AEFW_KEEP
@@ -184,6 +198,9 @@ size_t aw_help_name_clean(const char *in, size_t n, char out[P2_NAME_MAX + 1]);
 /* A name from the settings page (any task). 0 taken: stored at the next turn on which no call is up, used from
  * the next dial of the helper's number. -1: not a name. Never fails for a call: it waits. */
 int aw_help_name_ask(aw_help_t *h, const char *text, size_t n);
+/* The disc a game is played with: kept as the game begins, and its line for the log. */
+void aw_help_disc_game(aw_help_t *h);
+void aw_help_disc_line(const aw_help_t *h, char *out, size_t cap);
 /* The name the next made helper gets (zero-ended): the one waiting, the stored one, or cfg.name. */
 void aw_help_name_get(aw_help_t *h, char out[P2_NAME_MAX + 1]);
 /* What a made helper holds, in bytes (for the status page and the RAM plan). */

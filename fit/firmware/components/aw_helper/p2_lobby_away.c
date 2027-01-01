@@ -54,8 +54,8 @@ int p2_away_expire(p2_away_t *a, uint64_t now)
     return a->returning && now >= a->returning_until ? p2_away_returning(a, 0, now) : 0;
 }
 
-/* reconnecting is set only as it goes away and cleared as it comes back: it says "not present" too */
-int p2_away_held(const p2_away_t *a, int in_room) { return a->reconnecting && in_room; }
+/* its call dropped, or it left a game: held for it to call back */
+int p2_away_held(const p2_away_t *a, int in_room) { return (a->reconnecting || a->returning) && !a->present && in_room; }
 
 uint64_t p2_away_hold_us(const p2_away_t *a, int in_room)
 {
@@ -64,7 +64,7 @@ uint64_t p2_away_hold_us(const p2_away_t *a, int in_room)
 
 int p2_away_said(const p2_away_t *a, uint64_t now, int in_room)
 {
-    return p2_away_held(a, in_room) && now - a->absent_since >= P2_RECONNECT_SAY_US;
+    return p2_away_held(a, in_room) && a->ever_present && now - a->absent_since >= (a->returning ? P2_RETURN_SAY_US : P2_RECONNECT_SAY_US);
 }
 
 int p2_away_lobby(p2_away_t *a, uint64_t now, int ls_active, int in_room)

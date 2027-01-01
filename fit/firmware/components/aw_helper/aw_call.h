@@ -22,6 +22,12 @@
 #define AW_CALL_GAME_ID      "-3"      /* where the number names no room (red.h:9) */
 #define AW_CALL_NO_ROOM      255u
 #define AW_CALL_ASK_EVERY_MS 3000u     /* red.h:10 */
+#ifndef AW_CALL_MATCH_FOR_MS
+#define AW_CALL_MATCH_FOR_MS 10000u    /* the asking side asks again for so long; 0: once, as SATURNET */
+#endif
+#ifndef AW_CALL_GAVE_UP_MS
+#define AW_CALL_GAVE_UP_MS 3000u       /* a waiting console without its dial for so long has gone; 0: waits on, as SATURNET */
+#endif
 #define AW_CALL_WAIT_MAX_MS  90000u    /* red.h:10 */
 #define AW_CALL_UNSEEN_MS    15000     /* the console has not looked at the modem for this long: stop waiting */
 #define AW_CALL_AWAY_MS      60000     /* ours: no good frame from the console for this long in a game: it was switched off or reset, the call ends. The
@@ -44,7 +50,8 @@ typedef struct {
     uint32_t (*random)(void *ctx);
     void (*udp_open)(void *ctx, uint16_t local_port);
     void (*udp_close)(void *ctx);
-    void (*udp_send)(void *ctx, const uint8_t ip[4], uint16_t port, const uint8_t *d, int n);
+    /* 0: the stack took it; else why not (errno): it is gone, nobody sends it again */
+    int (*udp_send)(void *ctx, const uint8_t ip[4], uint16_t port, const uint8_t *d, int n);
     int (*udp_recv)(void *ctx, uint8_t *buf, int cap);             /* one packet (cut to cap) or 0; never waits */
     /* GET <head><query><tail>; the body, ended with 0, into body. Returns the HTTP status, <= 0: no answer. */
     int (*ask)(void *ctx, const char *query, char *body, int cap);
@@ -59,18 +66,26 @@ enum {
 enum {                                  /* how the last call ended (red.h's own words, in its order) */
     AW_CALL_END_NONE = 0, AW_CALL_END_OFFLINE, AW_CALL_END_NOT_OURS, AW_CALL_END_NO_INTERNET,
     AW_CALL_END_NO_ADDRESS, AW_CALL_END_SERVER, AW_CALL_END_NOBODY_WAITS, AW_CALL_END_NOBODY_CAME,
-    AW_CALL_END_HUNG_UP, AW_CALL_END_SILENT, AW_CALL_END_DIRECT_NOBODY, AW_CALL_END_DIRECT_BAD
+    AW_CALL_END_HUNG_UP, AW_CALL_END_SILENT, AW_CALL_END_DIRECT_NOBODY, AW_CALL_END_DIRECT_BAD,
+    AW_CALL_END_GAVE_UP                 /* ours: the console took its dial back, or was told NO CARRIER, before there was a match */
 };
+
+enum { AW_CALL_TAP_DIAL = 1, AW_CALL_TAP_MATCH, AW_CALL_TAP_UP, AW_CALL_TAP_DOWN, AW_CALL_TAP_END, AW_CALL_TAP_ANSWER };   /* ANSWER: d = the question, n = the HTTP status, 0: none */
+enum { AW_CALL_HOW_AWAY = 4, AW_CALL_HOW_LEFT };        /* `how` behind AW_CALL_END_HUNG_UP; 1 to 3: AW_MODEM_HANG_* */
 
 typedef struct {
     uint8_t b[AW_CALL_CHUNK];
-    uint8_t n;
+    uint8_t n, out;                     /* out: 1: one packet with it was taken */
     uint32_t num;
 } aw_call_chunk_t;
 
 typedef struct {
     aw_call_port_t port;
-    uint8_t state, end, waiting, stun_known, asked, woken;
+    /* told of each step and each byte, for a record (aw_calls.h); NULL: nobody. It changes nothing here. */
+    void (*tap)(void *ctx, int what, const uint8_t *d, unsigned n);
+    void *tap_ctx;
+    uint8_t how;                        /* who hung up, with AW_CALL_END_HUNG_UP */
+    uint8_t state, end, waiting, stun_known, asked, woken, gone;
     uint8_t leaving;                    /* aw_call_leave was called: no new dial is taken */
     uint8_t room;                       /* what the matchmaker is asked for: aw_call_room of this call's number */
     uint32_t calls_done, wake_ms;
@@ -81,7 +96,7 @@ typedef struct {
     char ip12[13], ip_try[13];          /* our outside address, 012034056078; the one being asked for */
     uint16_t my_port, port_try;
     /* the matchmaker */
-    uint32_t asked_ms, wait_from_ms, keep_ms;
+    uint32_t dial_ms, asked_ms, wait_from_ms, keep_ms, gone_ms;
     /* the game */
     uint8_t peer_ip[4];
     uint16_t peer_port;
@@ -90,6 +105,10 @@ typedef struct {
     uint32_t num, next, ping_ms, heard_ms, ping_sent_ms;
     int32_t ping_last;                  /* ms, -1: lost */
     uint32_t down, up, rescued, gaps, pings_lost;
+    uint32_t refused, refused_run, refused_most;    /* packets of this game not taken, how many in a row now and at most */
+    uint32_t never_out;                 /* our chunks none of whose packets was taken: lost for good */
+    int32_t refused_why;                /* the last one's errno */
+    uint32_t stuck_ms, stuck_most;      /* since when none is taken; the longest such time, ms: from the first one refused to the next one taken */
     uint8_t scratch[AW_CALL_SCRATCH];
 } aw_call_t;
 

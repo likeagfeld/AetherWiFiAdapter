@@ -57,6 +57,7 @@ int aw_json_escape(char *out, size_t cap, const char *src);
 
 typedef struct {
     const char *version, *variant, *mode; /* mode: "setup", "home", "setup-fallback" */
+    const char *update;  /* a newer version that was found and is not installed yet; empty: none */
     const char *ssid, *ip, *helper, *ap_name;
     int rssi;            /* dBm; 0 = not connected */
     const char *bssid;   /* the access point's address; "" = not connected */

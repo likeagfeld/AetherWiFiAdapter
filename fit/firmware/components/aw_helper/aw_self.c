@@ -118,7 +118,7 @@ static int head_in(aw_self_t *w, const uint8_t *d, size_t n, size_t *used)
 }
 
 /* Asks for url and hands every body byte to sink. want: the length it must have, or 0 for at most `most`. */
-static int get(aw_self_t *w, const char *url, uint32_t want, uint32_t most, int (*sink)(aw_self_t *, const uint8_t *, size_t))
+int aw_self_get(aw_self_t *w, const char *url, uint32_t want, uint32_t most, int (*sink)(aw_self_t *, const uint8_t *, size_t))
 {
     const aw_self_port_t *p = w->p;
     char host[64];
@@ -205,8 +205,20 @@ static int get(aw_self_t *w, const char *url, uint32_t want, uint32_t most, int 
 
 static int file_in(aw_self_t *w, const uint8_t *d, size_t n)
 {
-    memcpy(w->file + w->got, d, n);     /* get() let no more in than fits */
+    memcpy(w->to + w->got, d, n);     /* aw_self_get() let no more in than fits */
     return 0;
+}
+
+void aw_self_begin(aw_self_t *w, const aw_self_port_t *p)
+{
+    memset(w, 0, sizeof(*w));
+    w->p = p;
+    w->t0 = p->now(p->c);
+}
+int aw_self_get_text(aw_self_t *w, const char *url, char *to, uint32_t most)
+{
+    w->to = to;
+    return aw_self_get(w, url, 0, most, file_in);
 }
 
 static int image_in(aw_self_t *w, const uint8_t *d, size_t n)
@@ -269,16 +281,14 @@ int aw_self_run(aw_self_t *w, const aw_self_port_t *p, const ae_upd_now_t *now, 
     aw_upd_err_t e;
     int r;
 
-    memset(w, 0, sizeof(*w));
-    w->p = p;
+    aw_self_begin(w, p);
     w->st = st;
-    w->t0 = p->now(p->c);
     n.in_call = p->stop(p->c);
     r = ae_upd_may_check(&n);
     if (r != AE_UPD_GO) {
         return r == AE_UPD_BUSY ? AW_SELF_DROPPED : r;
     }
-    r = get(w, n.channel_url, 0, AW_SELF_FILE_MAX, file_in);
+    r = aw_self_get_text(w, n.channel_url, w->file, AW_SELF_FILE_MAX);
     if (r) {
         return r == AW_SELF_ANSWER && w->missing ? AW_SELF_NONE : r;
     }
@@ -289,7 +299,7 @@ int aw_self_run(aw_self_t *w, const aw_self_port_t *p, const ae_upd_now_t *now, 
     if (r != AE_UPD_GO) {
         return r;
     }
-    if (aw_layout(n.project) != AW_LAY_TWO) {
+    if (aw_layout(n.project) != AW_LAY_TWO || n.slot_size == 0) {       /* 0: two slots by name, but BlueRetro has the other one */
         return AW_SELF_THERE;           /* looked and said, no more */
     }
     if (p->found != NULL && !p->found(p->c, w->ch.version)) {
@@ -300,7 +310,7 @@ int aw_self_run(aw_self_t *w, const aw_self_port_t *p, const ae_upd_now_t *now, 
     if (aw_update_begin(&w->up, &ops, n.project, w->ch.size, n.slot_size) != AW_UPD_OK) {
         return AW_SELF_BAD_IMAGE;
     }
-    r = get(w, w->ch.url, w->ch.size, 0, image_in);
+    r = aw_self_get(w, w->ch.url, w->ch.size, 0, image_in);
     if (r) {
         (void)aw_update_finish(&w->up);     /* short of its length, or failed already: drops what was begun */
         return r;

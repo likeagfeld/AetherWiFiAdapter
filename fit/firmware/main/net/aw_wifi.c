@@ -199,7 +199,7 @@ void aw_wifi_start(void)
     static const esp_timer_create_args_t targs = {.callback = retry_cb, .name = "aw_retry"};
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     wifi_config_t sta = {0};
-    char ssid[33], pass[65];
+    char ssid[33] = "", pass[65];
 
     esp_netif_init();
     esp_event_loop_create_default();
@@ -221,7 +221,8 @@ void aw_wifi_start(void)
         ESP_LOGI(TAG, "set-up mode: join the WiFi network \"%s\" and open http://192.168.4.1", ap_name);
     } else {
         mode = M_JOINING;
-        strlcpy((char *)sta.sta.ssid, ssid, sizeof(sta.sta.ssid));
+        _Static_assert(sizeof(ssid) > sizeof(sta.sta.ssid), "the name and its 0");
+        memcpy(sta.sta.ssid, ssid, sizeof(sta.sta.ssid));      /* 32 characters have no 0 there; a shorter one brings its own */
         strlcpy((char *)sta.sta.password, pass, sizeof(sta.sta.password));
         /* a home may have several access points of one name: hear them all, take the strongest (a fast scan takes the first) */
         sta.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;

@@ -91,6 +91,18 @@ static void button(void)
     printf("##BUTTON %d %d %d %d %d %d %d %d\n", r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]); fflush(stdout);
     aedoor_button(0, 1); hold(0, 15, 0); printf("##BUTTON still here\n");
 }
+/* AT%B from the Saturn: 1 begins the check, R goes back */
+static void sat_back(void)
+{
+    int64_t t = esp_timer_get_time(); int c = 9, r; unsigned heap = esp_get_free_heap_size();
+
+    printf("##SAT begin\n"); fflush(stdout);
+    if (!(todo & NO_CHECK)) { c = aedoor_back_check(); printf("##SAT check %d, %u us\n", c, (unsigned)(esp_timer_get_time() - t)); }
+    while (aedoor_back_state() == AEDOOR_BACK_CHECKING) vTaskDelay(1);
+    printf("##SAT state %d after %u ms, heap %d\n", aedoor_back_state(), (unsigned)((esp_timer_get_time() - t) / 1000), (int)(heap - esp_get_free_heap_size()));
+    t = esp_timer_get_time(); r = aedoor_back(); printf("##SAT back %d, %u ms, at %u ms\n", r, (unsigned)((esp_timer_get_time() - t) / 1000), (unsigned)(esp_timer_get_time() / 1000)); fflush(stdout);
+    if (!r) esp_restart();
+}
 void app_main(void)
 {
     dg_orders o; esp_flash_read(NULL, &o, DG_ORDERS, sizeof o); todo = o.magic == 0x54534554 ? o.todo : 0;
@@ -104,6 +116,7 @@ void app_main(void)
     if ((todo & UPDATE) && st != ESP_OTA_IMG_PENDING_VERIFY) update(o.cut_how);
     if (todo & SCAN) scan();
     if (todo & BUTTON) button();
+    if (todo & SAT_BACK) sat_back();
     if (todo & NET) net();
     printf("##DONE FULL 0\n"); fflush(stdout);
     if (!(todo & NET)) return;

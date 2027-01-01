@@ -71,6 +71,7 @@ static int allowed(uint32_t at, uint32_t n)
 #elif defined(AEDOOR_REHEARSE)
     return at >= DG_COUNT && at + n <= DG_OD + 2 * DG_SECTOR;
 #else
+    if (dg_far != DG_FAR_NONE && ((at == dg_far + 24 && n == 4) || (at == dg_far && n == DG_SECTOR))) return 1;      /* the one entry that started us, wherever a strange table has it */
     return at >= 0x9000 && at + n <= DG_OWN_END;                    /* a table we do not know can have its entries elsewhere */
 #endif
 }

@@ -1,4 +1,4 @@
- 7484 host
+ 8061 host
    90 rh home
   442 rh times
    81 rh crash
@@ -65,3 +65,12 @@
    48 starts friend real
     5 table 6 v1.6.3 without
     7 table 6 v1.6.3 with
+   52 starts friend at
+  154 satback v1.8.3 way
+  154 satback v25.04 way
+   68 satback v1.8.3 cuts:0 cuts:1 cuts:2 cuts:3
+   68 satback v25.04 cuts:0 cuts:1 cuts:2 cuts:3
+  200 layouts 3 v1.8.3
+  256 layouts 3 v25.04
+   54 odddoor 3 v1.8.3
+   78 odddoor 3 v25.04

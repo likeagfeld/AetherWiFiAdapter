@@ -216,6 +216,54 @@ def gate(v):
         ok(r == who and f"##OPENED {n} chip 0" in l and f"##OTA {int(who == 'DOOR')}" in l, f"{v} gate {who}: {r}", l); c.untouched(f"{v} gate {who}")
         ok(who == "DOOR" or c.f[FULL:0x308000] == c.first[FULL:0x308000], f"{v} gate {who}: the full firmware's own place changed")
 
+# Adapters nobody has seen: start entries or table somewhere else. (what, start entries, table, factory or 0, the places for updates, BlueRetro runs from (-1 factory), rubbish in the other start entry, cuts too)
+LAYOUTS = (("the usual one", 0xD000, 0x8000, 0x10000, (DOOR, 0x210000), -1, 0, 1), ("usual, updated once", 0xD000, 0x8000, 0x10000, (DOOR, 0x210000), 0, 0, 0),
+    ("start entries at 0x9000", 0x9000, 0x8000, 0x10000, (DOOR, 0x210000), -1, 0, 1), ("start entries at 0x9000, rubbish in the other", 0x9000, 0x8000, 0x10000, (DOOR, 0x210000), -1, 1, 0),
+    ("start entries behind the programs", 0x310000, 0x8000, 0x10000, (DOOR, 0x210000), -1, 0, 0), ("start entries in BlueRetro's settings", 0x3F0000, 0x8000, 0x10000, (DOOR, 0x210000), -1, 0, 1),
+    ("two places, runs from the first", 0xD000, 0x8000, 0, (0x10000, 0x1F0000), 0, 0, 0), ("two places, runs from the second", 0xD000, 0x8000, 0, (0x10000, 0x1F0000), 1, 0, 0),
+    ("three places", 0xD000, 0x8000, 0x10000, (DOOR, 0x1B0000, 0x250000), 1, 0, 0), ("programs 64 KB further on", 0xE000, 0x8000, 0x20000, (0x120000, 0x220000), -1, 0, 0),
+    ("table at 0xA000", 0xD000, 0xA000, 0x10000, (DOOR, 0x210000), -1, 0, 0), ("table at 0xA000, entries elsewhere", 0xF000, 0xA000, 0x20000, (0x120000, 0x220000), -1, 0, 0),
+    ("table at 0xA000, updated once", 0xB000, 0xA000, 0x10000, (DOOR, 0x210000), 0, 0, 0), ("table at 0xA000, entries behind the programs", 0x310000, 0xA000, 0x10000, (DOOR, 0x210000), -1, 0, 1))
+def moved(b):
+    """BlueRetro's bootloader, looking for its table at 0xA000"""
+    b = bytearray(b); at = [i for i in range(4, len(b) - 32, 4) if b[i - 4:i + 4] == struct.pack("<II", 0xC00, 0x8000)]; assert len(at) == 1, at
+    b[at[0]:at[0] + 4] = struct.pack("<I", 0xA000); o, x = 24, 0xEF
+    for _ in range(b[1]):
+        n = struct.unpack_from("<I", b, o + 4)[0]
+        for y in b[o + 8:o + 8 + n]: x ^= y
+        o += 8 + n
+    b[o | 15] = x; b[(o | 15) + 1:] = hashlib.sha256(b[:(o | 15) + 1]).digest(); return bytes(b)
+def odd(v, l, kit=None):
+    """the chip with that layout, and our program where BlueRetro's updater puts it; also where the entry is"""
+    what, od, table, factory, places, runs, dirt, _ = l; c = Chip(v, full=False); f = c.f; b, real, a = kit or parts(v); door = open(IMG + "/door-test.bin", "rb").read(); big = 0x100000 if len(places) == 2 and factory != 0x20000 else 0xF0000 if len(places) == 2 else 0xA0000
+    f[:] = b"\xff" * 0x400000; b = moved(b) if table != 0x8000 else b; f[0x1000:0x1000 + len(b)] = b
+    for i in range(0x310000, ORDERS, 4): f[i:i + 4] = struct.pack("<I", (i * 2654435761) & 0xFFFFFFFF)
+    rows = [(1, 0, od, 0x2000)] + [(0, 0, factory, big)] * bool(factory) + [(0, 16 + i, p, big) for i, p in enumerate(places)]; t = b"".join(struct.pack("<HBBII16sI", 0x50AA, *r, b"p%d" % i, 0) for i, r in enumerate(rows)); t += b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(t).digest()
+    if l[1:5] == LAYOUTS[0][1:5]: t = real          # the release's own
+    f[table:table + 0x1000] = t.ljust(0x1000, b"\xff"); f[od:od + 0x2000] = b"\xff" * 0x2000; lands = (runs + 1) % len(places)
+    for p in ([factory] if factory else []) + [p for i, p in enumerate(places) if i <= runs]: f[p:p + len(a)] = a
+    assert len(a) <= big and len(door) <= big; d = places[lands]; f[d:d + len(door)] = door; n, e = 0, 0
+    for s in list(range(runs + 1)) + [lands]:
+        q = s + 1
+        while q <= e: q += len(places)
+        e = q; at = od + 0x1000 * (n & 1); f[at:at + 0x1000] = entry(e).ljust(0x1000, b"\xff"); n += 1
+    if dirt: f[od + 0x1000:od + 0x2000] = bytes(i * 31 >> 2 & 255 for i in range(0x1000))
+    return c, at, d
+def layout(v, l, kit=None):
+    """BlueRetro is back: in the first power-on (our program may have that one only where BlueRetro has a factory place and the usual table), and it stays. Nothing else in the whole chip has changed"""
+    c, at, d = odd(v, l, kit); start = bytes(c.f); od = l[1]; usual = l[1:5] == LAYOUTS[0][1:5] and l[5] == -1
+    def same(name, was): bad = [hex(k) for k in range(0, 0x400000, 4096) if not od <= k < od + 0x2000 and k != ORDERS and c.f[k:k + 4096] != was[k:k + 4096]]; ok(not bad, f"{v} {name}: changed {bad[:9]}")
+    seen = []
+    for i in range(3):
+        before = bytes(c.f); r, log = c.power(wait=60); seen.append(r); want = ("DOOR",) if usual and i == 0 else ("BLUERETRO",); ok(r in want, f"{v} {l[0]}, power-on {i + 1}: {r} instead of {want}", log); same(f"{l[0]}, power-on {i + 1}", before)
+    with lock: print("      ", v, f"{l[0]}:", *seen, flush=True)
+    if not l[7]: return
+    for state in (NEVER, 2):                            # new: the 4 bytes; confirmed: only an erase makes it void
+        for cut in range(4):
+            c.f[:] = start; c.f[at + 24:at + 28] = struct.pack("<I", state); c.orders(cut=0, how=cut); was = bytes(c.f); name = f"{l[0]}, {'erase' if state == 2 else 'the 4 bytes'}, cut {cut}"
+            r, log = c.power(wait=60); ok(r == "CUT", f"{v} {name}: {r}", log); c.orders(); seq(c, f"{v} {name}", (["DOOR"] if usual and entry_stands(c, at) else []) + ["BLUERETRO"] * 2); same(name, was)
+def entry_stands(c, at): q, st, crc = struct.unpack_from("<I", c.f, at)[0], *struct.unpack_from("<II", c.f, at + 24); return q != NEVER and st not in (3, 4) and crc == struct.unpack("<I", entry(q)[28:])[0]
+
 mode, jobs, vs = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 if mode == "look":
     for v in vs:
@@ -254,6 +302,10 @@ if mode == "table":                         # table 6 v1.6.3 with|without (an MD
             ok(all(x[4] for x in a), f"MD5 {md5}, load {load}: something else changed: {[x[5] for x in a if not x[4]][:1]}"); ok(all(x[0] == "CUT" and x[3] == ("BLUERETRO" if md5 else "NO TABLE") for x in a), f"MD5 {md5}, load {load}"); md5 and ok(all(x[1] == x[2] == "BLUERETRO" for x in a), f"with MD5, load {load}")
     print(f"{checks[0]} checks, {len(fails)} failed"); sys.exit(bool(fails))
 work = []
+if mode in ("layouts", "odd"):              # odd: only the unusual ones and without cuts, also for the real first program; the table at 0xA000 only with the one bootloader that moved() knows
+    work = [(lambda v, l=l: layout(v, l[:7] + (l[7] and mode != "odd",)), v) for v in vs for l in LAYOUTS if (l[2] == 0x8000 or v == "v25.04") and (mode != "odd" or l[1:6] != LAYOUTS[0][1:6])]
+    if mode != "odd" and os.path.exists("/hw2.zip"): z = zipfile.ZipFile("/hw2.zip"); h = [z.read(next(n for n in z.namelist() if n.endswith(e))) for e in ("bootloader.bin", "partition-table.bin", "hw2_saturn.bin")]; work.append((lambda v: layout(v, ("BlueRetro for the other board",) + LAYOUTS[0][1:], h), "v25.04"))
+    vs = []
 for i, v in enumerate(vs):
     work += [(first, v), (life, v), (damaged, v), (rollback, v), (updated, v)]
     if mode == "full":

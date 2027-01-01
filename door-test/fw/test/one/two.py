@@ -18,6 +18,11 @@ class Two(Chip):
 say = lambda l, r: (re.findall(r, l) or [None])[-1]
 def run(c, todo, name, who="FULL", how=0, past=()): c.orders(todo, how=how); r, l = c.power(past=past); ok(r == who, f"{name}: {r} instead of {who}", l); print("      ", name, "->", r, re.findall(r"##(?:ONE|NVS|COUNT|UPDATE|OWN|OPEN|ERASE|BUTTON|DOOR|WEB|NOT)[^\r\n]*", l), flush=True); return l
 NVS, OD = (0x9000, 0xD000), (0xD000, 0xF000)
+def bare(L):
+    """POST /api/door without our header: by this answer the Card Manager knows that the firmware has this address at all (AdapterNet.HasDoor)"""
+    try: r = urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080/api/door", data=b""), timeout=30); return r.status, r.read()
+    except urllib.error.HTTPError as e: return e.code, e.read()
+BARE = (403, b'{"ok":false,"msg":"Not from here."}')
 
 step("two slots: settings, start confirmed"); c = Two(); l = run(c, 0, "first start"); ok("here 0 (0)" in l and "##NVS 0" in l and "##COUNT 1 0" in l and "##NOT ON TRIAL" in l, "first start", l); c.only("first start", NVS)
 l = run(c, 0, "second start"); ok("##COUNT 2 0" in l, "the settings are kept", l); c.only("second start", NVS)
@@ -33,7 +38,7 @@ l = run(c, 0, "back in the slot before"); ok("##ONE runs ota_0 here 0 (0) state 
 step("two slots: what may be written is ESP-IDF's own answer"); c = Two(); l = run(c, SCAN, "scan")
 o = re.findall(r"##OPEN (\w+)-(\w+)", l); in_ = lambda a: any(int(x, 16) <= a < int(y, 16) for x, y in o)
 ok(in_(0x9000) and in_(0xD000) and in_(B) and in_(0x3CF000) and in_(0x3E0000), f"our own places are open: {o}"); ok(not in_(0x1000) and not in_(0x8000) and not in_(A), f"bootloader, table and the running program are closed: {o}")
-step("two slots: the Door's page and the button"); c = Two(); c.orders(NET); L = Live(c); L.until(lambda: L.ask("/api/state", t=3), 60, "the web server"); r = L.ask("/api/door", b""); ok(r and not r["ok"] and "no BlueRetro" in r["msg"], f"door: {r}"); print("      ", r, re.findall(r"##WEB[^\r\n]*", L.log)); time.sleep(8); L.off(); ok(len(re.findall(r"rst:0x", L.log)) == 1, "no restart", L.log); c.only("door", NVS)
+step("two slots: the Door's page and the button"); c = Two(); c.orders(NET); L = Live(c); L.until(lambda: L.ask("/api/state", t=3), 60, "the web server"); r = L.ask("/api/door", b""); ok(r and not r["ok"] and "no BlueRetro" in r["msg"], f"door: {r}"); r = bare(L); ok(r == BARE, f"two slots, without our header: {r}"); print("      ", r, re.findall(r"##WEB[^\r\n]*", L.log)); time.sleep(8); L.off(); ok(len(re.findall(r"rst:0x", L.log)) == 1, "no restart", L.log); c.only("door", NVS)
 c = Two(); l = run(c, BUTTON, "button"); ok("##BUTTON 0 0 1 1 0 0 0 0" in l and "##BUTTON still here" in l, "button", l); c.only("button", NVS)
 step("two slots: how it was before (it took the Door for granted): this has to do harm, or the checks above see nothing"); c = Two(); c.orders(BLIND); r, l = c.power(); g = [i for i in range(B, 0x3D0000, 4096) if c.f[i:i + 4096] != c.first[i:i + 4096]]; ok(g, "no harm seen", l); print("       it wrote into the other slot at", [hex(x) for x in g][:4])
 
@@ -52,7 +57,7 @@ r, l = c.power(); ok(r == "DOOR", f"after three of those the Door: {r}", l)
 c = good.copy(); l = run(c, BAD_TABLE | SCAN, "scan with a bad table"); ok("##OPENED 0 ranges" in l, "nothing is open", l)
 step("beside the Door: POST /api/door"); c = good.copy()
 for todo, head, want in ((NET | ONLINE, {"X-Aether": "1"}, "online"), (NET, {}, "HTTP 403"), (NET | PASSWORD, {"X-Aether": "1"}, "HTTP 401"), (NET | PASSWORD, {"X-Aether": "1", "Authorization": "Basic wrong"}, "HTTP 401"), (NET | PASSWORD, {"X-Aether": "1", "Authorization": "Basic right"}, None), (NET, {"X-Aether": "1"}, None)):
-    c = good.copy(); c.orders(todo); L = Live(c); L.until(lambda: L.ask("/api/state", t=3), 60, "the web server")
+    c = good.copy(); c.orders(todo); L = Live(c); L.until(lambda: L.ask("/api/state", t=3), 60, "the web server"); r = bare(L); ok(r == BARE, f"without our header{', with a password set' if todo & PASSWORD else ''}: {r}")
     try: r = json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080/api/door", data=b"", headers=head), timeout=30).read())
     except urllib.error.HTTPError as e: r = {"ok": False, "msg": "HTTP %d" % e.code}
     except Exception as e: r = {"ok": False, "msg": repr(e)}

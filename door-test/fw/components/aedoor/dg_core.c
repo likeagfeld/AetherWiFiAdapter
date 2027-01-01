@@ -89,10 +89,17 @@ static void mark(uint8_t l[20], uint32_t seq)                                   
     memset(l, 0xFF, 20); memcpy(l, "AETHKEEP", 8); memcpy(l + 8, &seq, 4);
 }
 static int is_kept(const entry *e) { uint8_t l[20]; mark(l, e->seq); return same(l, e->label, 20); }
+static int lone(const dg_ops *f, uint32_t at)                                       /* the entry, and nothing else in its sector */
+{
+    if (f->rd(at, buf, DG_SECTOR)) return 0;
+    for (unsigned k = sizeof(entry) / 4; k < WORDS; k++) if (buf[k] != FREE) return 0;
+    return 1;
+}
 static int retire(const dg_ops *f, uint32_t od, int i, const entry *e)
 {
     uint32_t dead = DEAD, at = od + i * DG_SECTOR;
     if ((e->state & DEAD) == DEAD && !put(f, od, at + offsetof(entry, state), &dead, 4)) return 0;
+    if (od != DG_OD && !lone(f, at)) return 1;
     return wipe(f, od, at);
 }
 static int retire_all(const dg_ops *f, uint32_t od)
@@ -140,6 +147,56 @@ static dg_go gone(const dg_ops *f, uint32_t od, int i, const entry *e, dg_info *
     if (!retire(f, od, i, e)) return then;
     info->why = DG_WRITE_ERROR; info->once = 0; return DG_GO_DOOR;
 }
+uint32_t dg_far = DG_FAR_NONE;                                                       /* initialised: at power-on .bss isn't cleared yet */
+#ifndef AEDOOR_REHEARSE
+void dg_md5(const void *p, uint32_t n, uint8_t out[16])                             /* n: a multiple of 4, as the rows of a table are */
+{
+    static const uint32_t K[64] = {
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391 };
+    static const uint8_t S[16] = { 7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21 };
+    const uint32_t *w = p; uint32_t h[4] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 }, all = (n / 4 + 1 + 2 + 15) / 16 * 16;
+    for (uint32_t b = 0; b < all; b += 16) {
+        uint32_t m[16], v[4] = { h[0], h[1], h[2], h[3] };
+        for (uint32_t i = 0; i < 16; i++) m[i] = b + i < n / 4 ? w[b + i] : b + i == n / 4 ? 0x80 : b + i == all - 2 ? n * 8 : 0;
+        for (uint32_t i = 0; i < 64; i++) {
+            uint32_t x = v[1], y = v[2], z = v[3], g = i / 16, t;
+            t = g == 0 ? (x & y) | (~x & z) : g == 1 ? (x & z) | (y & ~z) : g == 2 ? x ^ y ^ z : y ^ (x | ~z);
+            t += v[0] + K[i] + m[(g == 0 ? i : g == 1 ? 5 * i + 1 : g == 2 ? 3 * i + 5 : 7 * i) % 16];
+            v[0] = z; v[3] = y; v[2] = x; v[1] = x + (t << S[g * 4 + i % 4] | t >> (32 - S[g * 4 + i % 4]));
+        }
+        for (int i = 0; i < 4; i++) h[i] += v[i];
+    }
+    memcpy(out, h, 16);
+}
+/* A partition table at this sector, whole and with its own sum right, in which we run from one of the places. */
+#define FLASH 0x400000u
+static int sound(const dg_ops *f, uint32_t at, uint32_t own, table *t)
+{
+    uint8_t sum[16]; int n = 0, ods = 0;
+    if (f->rd(at, buf, 4) || (buf[0] & 0xFFFF) != 0x50AA || f->rd(at, buf, DG_SECTOR)) return 0;
+    t->od = 0; t->slots = 0; t->mine = -1; t->known = 0;
+    for (; n < 95 && (buf[n * 8] & 0xFFFF) == 0x50AA; n++) {
+        const uint32_t *e = buf + n * 8; uint32_t type = (e[0] >> 16) & 0xFF, sub = e[0] >> 24;
+        if (e[1] < 0x9000 || e[1] % DG_SECTOR || !e[2] || e[1] + e[2] < e[1] || e[1] + e[2] > 0x1000000 || (e[1] < at + DG_SECTOR && at < e[1] + e[2])) return 0;
+        for (int k = 0; k < n; k++) if (e[1] < buf[k * 8 + 1] + buf[k * 8 + 2] && buf[k * 8 + 1] < e[1] + e[2]) return 0;
+        if (type == 1 && sub == 0) { if (e[2] != 2 * DG_SECTOR || e[1] + e[2] > FLASH) return 0; t->od = e[1]; ods++; }
+        if (type == 0 && e[1] % 0x10000) return 0;
+        if (type == 0 && sub >= 0x10 && sub < 0x20) { if (e[1] == own) t->mine = sub - 0x10; t->slots++; }
+    }
+    if (ods != 1 || t->mine < 0 || (buf[n * 8] & 0xFFFF) != 0xEBEB) return 0;
+    dg_md5(buf, n * 32, sum);
+    return same(sum, buf + n * 8 + 4, 16);
+}
+static int ours(const dg_ops *f, const table *t, entry e[2])                         /* the entry by which this table starts us, or -1 */
+{
+    int a = entries(f, t->od, e) ? -1 : active(e);
+    return a >= 0 && (int)((e[a].seq - 1) % t->slots) == t->mine ? a : -1;
+}
+#endif
+
 /* Not at the usual place: a table we do not know, or nothing chose us and the bootloader had nothing better. */
 static dg_go elsewhere(const dg_ops *f, uint32_t own, dg_info *info)
 {
@@ -147,13 +204,29 @@ static dg_go elsewhere(const dg_ops *f, uint32_t own, dg_info *info)
     table_read(f, own, &t);
     info->why = t.known ? DG_NO_ENTRY : DG_TABLE_ODD;
     if (t.known) return DG_GO_DOOR;                                                  /* a restart would only end here again */
+#ifdef AEDOOR_REHEARSE
     if (t.od && t.slots) {
         if (entries(f, t.od, e) || (a = active(e)) < 0 || (int)((e[a].seq - 1) % t.slots) != t.mine) return DG_GO_DOOR;
         return gone(f, t.od, a, &e[a], info, DG_GO_BLUERETRO);
     }
-#ifdef AEDOOR_REHEARSE
     (void)x; (void)best; (void)seq; (void)end; return DG_GO_DOOR;                    /* here a search could find our own firmware's start entries */
 #else
+    if (t.od && t.slots && t.mine >= 0 && (a = ours(f, &t, e)) >= 0) {
+        dg_far = t.od + a * DG_SECTOR;
+        return gone(f, t.od, a, &e[a], info, DG_GO_BLUERETRO);
+    }
+    /* the table isn't where every BlueRetro we know has it: look for it in the whole chip. It counts when it is whole and its start entry is the one that
+     * started us. Two such tables with entries of their own: nobody can say which, so nothing is written */
+    {
+        uint32_t od = 0; table o; int here = t.od && t.slots;
+        for (uint32_t s = 0x1000; s < FLASH; s += DG_SECTOR) {
+            if (!sound(f, s, own, &o) || ours(f, &o, e) < 0 || o.od == od) continue;
+            if (od) { info->why = DG_TABLES_TWO; return DG_GO_DOOR; }
+            od = o.od; t = o;
+        }
+        if (od && (a = ours(f, &t, e)) >= 0) { dg_far = od + a * DG_SECTOR; return gone(f, od, a, &e[a], info, DG_GO_BLUERETRO); }
+        if (here) return DG_GO_DOOR;                                                 /* there is a table, and by it nothing started us */
+    }
     /* no table at all: a sector with a sound entry and otherwise empty can be nothing else.
      * Its state word may be anything that still counts: also our own mark, cut short by the power */
     for (uint32_t s = 0x9000; s < end; s += DG_SECTOR) {
@@ -168,7 +241,7 @@ static dg_go elsewhere(const dg_ops *f, uint32_t own, dg_info *info)
 dg_go dg_start(const dg_ops *f, uint32_t own, dg_info *info)
 {
     table t; entry e[2]; count c; dg_image m; int a, bad; uint32_t start = START;
-    info->once = 1; info->starts = 0; info->why = DG_OK;
+    info->once = 1; info->starts = 0; info->why = DG_OK; dg_far = DG_FAR_NONE;
     /* A fault from here to the first write is the one BlueRetro does not come back from: two reads, no more. The checksum says
      * that these are the start entries; everything else is asked afterwards. */
     a = entries(f, OD, e) ? -1 : active(e);

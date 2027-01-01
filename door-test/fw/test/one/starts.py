@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""starts.py friend|user [before] [short] [loop] [call] [slots] | real | alone: when a start of the full firmware counts as good (dg_one.c), with the stand-in fw/testone. friend: the Door beside a
+"""starts.py friend|user [before] [short] [loop] [call] [slots] | real | alone | at (friend only: the console's lines for the way back, answered by the real full firmware): when a start of the full firmware counts as good (dg_one.c), with the stand-in fw/testone. friend: the Door beside a
 BlueRetro release, after three failed starts the Door comes. user: the rehearsal's places and the chooser, after three starts 0.2.0 comes. All seconds count from the power.
 before: the stand-in with the component as it was (test/one/before): green only when exactly the checks fail that have to."""
 import re, sys; BEFORE = "before" in sys.argv; WHO, TODO, did = sys.argv[1], [a for a in sys.argv[2:] if a != "before"] or ["short", "loop", "call"] + ["slots"] * (sys.argv[1] == "friend"), []       # drive.py has a PARTS of its own
 src = open("/t/test/rehearse/rh.py" if WHO == "user" else "/t/test/one/two.py").read(); sys.argv = ["starts.py", "none"]
-if TODO in (["real"], ["alone"]): src = re.sub(r"prog = open.*", "", src, count=1)        # two.py's stand-in: the real firmware's job has none, and needs none
+if TODO in (["real"], ["alone"], ["at"]): src = re.sub(r"prog = open.*", "", src, count=1)        # two.py's stand-in: the real firmware's job has none, and needs none
 exec(src.split('\nif "home" in STEPS')[0] if WHO == "user" else src.split('\nstep("two slots: settings')[0])
 NO_CONFIRM, NET, ONLINE, NEVER_HOME, CRASH_15, CALL_TO_18 = 1, 16, 256, 1024, 2048, 4096; OFF = NET | NEVER_HOME
 def words(c): return [w for w in struct.unpack("<1024I", c.f[COUNT:COUNT + 4096]) if w != NEVER]
@@ -49,9 +49,9 @@ def row(args):
     if secs == 25: st = [int(x) for x in re.findall(r"##STACK (\d+)", l)]; ok(st and st[0] > 1000, f"the main task's stack after the note: {st}", l); print("       the main task's stack after the note, bytes never used:", st)
     print(f"       router off, {secs} s each: {i + 1} starts, the last one {r}, page up at {web[:3]} ms, count {[hex(w) for w in words(c)[-4:]]}", flush=True)
 def kind(l): return "FULL" if re.search(r"Project name: +aether-wifi-adapter" + ("-one" if WHO == "user" else "") + r"[\r\n\x1b]", l) and "##DOOR" not in l else ran(l)[0]
-def beside(q):
+def beside(q, v="v1.8.3"):
     """the real full firmware in its place, kept; on the user's adapter with a home network that is off"""
-    if WHO == "friend": g = Chip("v1.8.3"); do(g, KEEP, "DOOR", "keep"); g.f[FULL:0x308000] = q + b"\xff" * (0x308000 - FULL - len(q)); g.f[0x308000:0x30E000] = b"\xff" * 0x6000; return g
+    if WHO == "friend": g = Chip(v); do(g, KEEP, "DOOR", "keep"); g.f[FULL:0x308000] = q + b"\xff" * (0x308000 - FULL - len(q)); g.f[0x308000:0x30E000] = b"\xff" * 0x6000; return g
     g = Ad(); g.ble(); g.orders(0); L = Live(g); L.up(); S.update(list=sign(q), image=q, slow=0, cut=0); j = L.fetch(); ok(j.get("full"), f"loaded: {j}", L.log); r = L.ask("/api/keep", b""); ok(r and r["ok"], f"keep: {r}", L.log); L.says(r"joining the saved home network", 90); time.sleep(14); L.off(); return g
 def places(l):
     """the first panic in full, with the places in the source behind its addresses"""
@@ -77,6 +77,27 @@ if TODO == ["real"]:
         step("the real full firmware through the Door, with a home network that is off"); g = beside(q)
         with ThreadPoolExecutor(3) as ex: list(ex.map(lambda s: close(g.copy(), lambda c: (lambda l: (kind(l), l))(on(c, 12, 0))) if s == 12 else real(q, ("router off", g.copy()), s, 20), (12, 20, 25)))
         c = g.copy(); r = [bool(re.search(r"Project name: +aether-wifi-adapter-one", on(c, 5))) for _ in range(3)] + [ran(on(c, 30))]; print("       three times 5 s, then on:", r); ok(r == [True] * 3 + [["HOME"]], f"three short starts: {r}")
+    print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - T0:.0f} s"); os._exit(bool(fails))
+if TODO == ["at"]:
+    q = open("/o/quiet/one.bin", "rb").read(); mine = q[48:80].split(b"\0")[0].decode(); E, OK = "||ERROR||", "||OK||"; BRUNS = r"# [A-Z][a-z]+(?: \w+)? system : \d"
+    def at(l): return [(a, int(r), t) for a, r, t in re.findall(r"##AT (AT[^\r\n]*?) -> (\d) ([^\r\n]*) at \d+ ms", l)]
+    def heard(l, name, want):
+        """the first answers, in this order; then only progress"""
+        a = [(x, t) for x, r, t in at(l)]; ok(a[:len(want)] == want, f"{name}: {a[:len(want)]}", l); print("       " + name + ":", *(f"{x} -> {t}" for x, t in a[:len(want)]), sep="\n         ", flush=True); return a[len(want):]
+    def first(i, b, one): return [("AT%I?", f"||%I:hw1,{i},{mine},0||" + OK), ("AT%B?", "".join(f"||%B:{x}||" for x in b) + OK), ("AT%BP?", "||%BP:0||" + OK), ("AT%B=R", E), ("AT%B=2", E), ("AT%B=1 (in a call)", E), ("AT%B=1", one)]
+    for v in ("v1.8.3", "v25.04"):
+        step(f"{v}: the console asks for the way back"); g = beside(q, v); a = parts(v)[2]; orig = a[48:80].split(b"\0")[0].decode().split(" ")[0]; c = g.copy(); l = on(c, 90, 8192, BRUNS)
+        rest = heard(l, v, first("B", ("1,0", f"1,{orig},K"), OK)); n = next((i for i, x in enumerate(rest) if "ready" in x[1]), None); ok(n is not None and all(x == ("AT%BP?", "||%BP:0||" + OK) for x in rest[:n]), f"{v}: then ready: {rest[:3]}", l)
+        if n is None: continue
+        ok(rest[n:n + 5] == [("AT%BP?", "||%BP:ready||" + OK), ("AT%B=R (in a call)", E), ("AT%B=R", OK), ("AT%I?", ""), ("AT%B?", "")] and all(t == "" for _, t in rest[n + 5:]), f"{v}: R and no word after its OK: {rest[n:]}", l)
+        ok(re.search(BRUNS, l) and len(re.findall(r"rst:0x", l)) == 2, f"{v}: one restart, straight into BlueRetro", l); ok(set(c.f[0x308000:0x30E000]) == {255}, f"{v}: the WiFi is gone"); t = [int(x) for x in re.findall(r"##AT AT%B=R -> 1 \|\|OK\|\| at (\d+) ms", l)]; e = [int(x) for x in re.findall(r"##AT AT%BP\? -> 1  at (\d+) ms", l)]; print("       R's OK at", t, "ms, the last question without an answer at", e[-1:], "ms,", len(e), "of them")
+        c.orders(); c.untouched(v)
+        for i in range(3): r, l = c.power(); ok(r == "BLUERETRO", f"{v}: power-on {i + 1} after it: {r}", l)
+        c.untouched(f"{v}, later")
+        for name, where, b, one, end in (("one byte of the original is wrong", 0x10000 + 0x40000, ("1,0", f"1,{orig},K"), OK, "fail"), ("no readable original", 0x10000 + 32, ("0,0",), E, "0")):
+            c = g.copy(); c.f[where] ^= 1; was = bytes(c.f[0xD000:0xF000]) + bytes(c.f[0x10000:0x308000]); l = on(c, 90, 8192, r"##AT END"); rest = heard(l, f"{v}, {name}", first("B", b, one)); ok(len(rest) > 1 and re.fullmatch(r"\|\|%BP:" + (r"fail,\d+" if end == "fail" else "0") + r"\|\|\|\|OK\|\|", rest[-2][1]) and rest[-1] == ("AT%B=R", E), f"{v}, {name}: {rest[-2:]}", l); print("         at the end:", rest[-2:])
+            ok(bytes(c.f[0xD000:0xF000]) + bytes(c.f[0x10000:0x308000]) == was, f"{v}, {name}: something was written"); ok(kind(on(c, 12, 0)) == "FULL", f"{v}, {name}: the full firmware stays")
+    step("two slots: this way is not there"); b = bytearray(open("/o/rh/home-0.2.0.bin", "rb").read()); b[0x10000:0x1F0000] = q + b"\xff" * (0x1E0000 - len(q)); c = Two.__new__(Two); c.path = "/tmp/attwo.bin"; c.f = b; l = on(c, 90, 8192, r"##AT END"); rest = heard(l, "two slots", first("C", ("0,2",), E)); ok(rest[-1:] == [("AT%B=R", E)] and len(re.findall(r"rst:0x", l)) == 1, f"two slots: {rest[-2:]}", l)
     print(f"{checks[0]} checks, {len(fails)} failed, {time.time() - T0:.0f} s"); os._exit(bool(fails))
 if TODO == ["alone"]:
     step("the real full firmware, nothing else on this machine: when its page is up, when the start is good, what memory is free (without WiFi buffers)"); q = open("/o/quiet/" + ("rh" if WHO == "user" else "one") + ".bin", "rb").read(); g = beside(q)

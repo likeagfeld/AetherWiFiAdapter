@@ -329,6 +329,93 @@ static void t_gate(void)
         OK(!dg_gate(w, 0, 0x400000), "the whole chip"); OK(!dg_gate(w, 0xD000, 0x300000), "across BlueRetro"); OK(!dg_gate(w, 0xD000, 0), "nothing");
     }
 }
+/* ---- layouts nobody of us has seen: a BlueRetro put on with somebody else's table. A model of the bootloader that reads any table; our first program where
+ * BlueRetro's updater puts it. The chip takes writes only where dg_hw.c allows them. BlueRetro must be back at the second power-on and stay ---- */
+typedef struct { const char *what; uint32_t od, table, factory, slot[3]; int slots, runs, dirt, can; } layout;      /* runs: the slot BlueRetro runs from, -1 factory; can: whether the way back is promised */
+static const layout *Y; static int y_blocked, y_erased, y_cut = -1, y_how, y_n;
+void dg_md5(const void *p, uint32_t n, uint8_t out[16]);
+static int y_valid(int i) { uint32_t a = Y->od + i * 0x1000, st = g32(a + 24); return g32(a) != 0xFFFFFFFF && st != 3 && st != 4 && g32(a + 28) == crc(g32(a)); }
+static int y_act(void) { int a = y_valid(0), b = y_valid(1); return a && b ? g32(Y->od + 0x1000) > g32(Y->od) : a ? 0 : b ? 1 : -1; }
+static int y_boot(void) { int a = y_act(); return a < 0 ? (Y->factory ? -1 : 0) : (int)((g32(Y->od + a * 0x1000) - 1) % Y->slots); }
+static int y_rd(uint32_t a, void *p, uint32_t n) { if (a + n > sizeof F) return 1; memcpy(p, F + a, n); return 0; }
+static int y_ok(uint32_t a, uint32_t n) { return (a >= 0x9000 && a + n <= DG_OWN_END) || (dg_far != DG_FAR_NONE && ((a == dg_far + 24 && n == 4) || (a == dg_far && n == DG_SECTOR))); }      /* as dg_hw.c */
+static int y_wr(uint32_t a, const void *p, uint32_t n) { const uint8_t *q = p; int cut = y_n++ == y_cut; if (!y_ok(a, n)) { y_blocked++; return 1; } for (uint32_t i = 0; i < n && !(cut && (y_how == 0 || (y_how == 1 && i >= n / 2))); i++) F[a + i] &= cut && y_how == 2 ? q[i] | 0x55 : q[i]; if (cut) longjmp(power, 1); return 0; }
+static int y_er(uint32_t a) { int cut = y_n++ == y_cut; if (!y_ok(a, DG_SECTOR)) { y_blocked++; return 1; } y_erased++; for (uint32_t i = 0; i < DG_SECTOR && !(cut && (y_how == 0 || (y_how == 1 && i >= DG_SECTOR / 2))); i++) F[a + i] |= cut && y_how == 2 ? 0x55 : 0xFF; if (cut) longjmp(power, 1); return 0; }
+static void y_row(int *i, uint32_t type, uint32_t sub, uint32_t at, uint32_t n) { uint32_t a = Y->table + 32 * (*i)++; p32(a, 0x50AA | type << 16 | sub << 24); p32(a + 4, at); p32(a + 8, n); memset(F + a + 12, 0, 20); }
+static void y_choose(int slot)
+{
+    int a = y_act(), t = a < 0 ? 0 : !a; uint32_t q = slot + 1, base = Y->od + t * 0x1000;
+    if (a >= 0) while (q <= g32(Y->od + a * 0x1000)) q += Y->slots;
+    memset(F + base, 0xFF, 0x1000); p32(base, q); p32(base + 28, crc(q));
+}
+static const dg_ops yo = { y_rd, y_wr, y_er };
+static const layout all[] = {
+        { "the usual one",                                   0xD000,   0x8000, 0x10000, { 0x110000, 0x210000 }, 2, -1, 0, 1 },
+        { "usual, rubbish in both start entries",            0xD000,   0x8000, 0x10000, { 0x110000, 0x210000 }, 2, -1, 1, 1 },
+        { "usual, updated once",                             0xD000,   0x8000, 0x10000, { 0x110000, 0x210000 }, 2,  0, 0, 1 },
+        { "usual, updated twice",                            0xD000,   0x8000, 0x10000, { 0x110000, 0x210000 }, 2,  1, 0, 1 },
+        { "start entries at 0x9000",                         0x9000,   0x8000, 0x10000, { 0x110000, 0x210000 }, 2, -1, 0, 1 },
+        { "start entries at 0x9000, rubbish in them",        0x9000,   0x8000, 0x10000, { 0x110000, 0x210000 }, 2, -1, 1, 1 },
+        { "start entries behind the programs",               0x310000, 0x8000, 0x10000, { 0x110000, 0x210000 }, 2, -1, 0, 1 },
+        { "start entries in BlueRetro's settings",           0x3F0000, 0x8000, 0x10000, { 0x110000, 0x210000 }, 2, -1, 0, 1 },
+        { "two places, no factory one, runs from the first", 0xD000,   0x8000, 0,       { 0x10000, 0x1F0000 },  2,  0, 0, 1 },
+        { "two places, no factory one, runs from the second",0xD000,   0x8000, 0,       { 0x10000, 0x1F0000 },  2,  1, 0, 1 },
+        { "three places",                                    0xD000,   0x8000, 0x10000, { 0x110000, 0x1B0000, 0x250000 }, 3, 1, 0, 1 },
+        { "programs 64 KB further on",                       0xE000,   0x8000, 0x20000, { 0x120000, 0x220000 }, 2, -1, 0, 1 },
+        { "table at 0xA000",                                 0xD000,   0xA000, 0x10000, { 0x110000, 0x210000 }, 2, -1, 0, 1 },
+        { "table at 0xA000, entries elsewhere",              0xF000,   0xA000, 0x20000, { 0x120000, 0x220000 }, 2, -1, 0, 1 },
+        { "table at 0xA000, updated once",                   0xB000,   0xA000, 0x10000, { 0x110000, 0x210000 }, 2,  0, 0, 1 },
+        { "table at 0xA000, entries behind the programs",    0x310000, 0xA000, 0x10000, { 0x110000, 0x210000 }, 2, -1, 0, 1 },
+};
+static void y_table(uint32_t at, const layout *l)
+{
+    const layout *was = Y; layout m = *l; int i = 0; m.table = at; Y = &m; memset(F + at, 0xFF, 0x1000);
+    y_row(&i, 1, 0, l->od, 0x2000); if (l->factory) y_row(&i, 0, 0, l->factory, l->slots == 3 || l->factory == 0x20000 ? 0xA0000 : 0x100000);
+    for (int s = 0; s < l->slots; s++) y_row(&i, 0, 0x10 + s, l->slot[s], l->slots == 3 || l->factory == 0x20000 ? 0xA0000 : 0x100000);
+    memset(F + at + 32 * i, 0xFF, 32); F[at + 32 * i] = F[at + 32 * i + 1] = 0xEB; dg_md5(F + at, 32 * i, F + at + 32 * i + 16); Y = was;
+}
+/* the chip with that layout, BlueRetro in it, its settings full, and our first program where the updater puts it. Returns its place */
+static int y_fresh(const layout *l)
+{
+    Y = l; memset(F, 0xFF, sizeof F); for (uint32_t a = DG_OWN_END; a < sizeof F; a++) F[a] = (uint8_t)(a * 7 >> 3);
+    memset(F + l->od, 0xFF, 0x2000); y_table(l->table, l); if (l->od == 0xD000 && l->table == 0x8000 && l->factory && l->slots == 2) memcpy(F + DG_TABLE, T13, 0xC00);
+    for (uint32_t a = 0; l->dirt && a < 0x2000; a++) F[l->od + a] = (uint8_t)(a * 31 >> 2);
+    for (int s = 0; s <= l->runs; s++) y_choose(s);
+    int lands = l->runs < 0 ? 0 : (l->runs + 1) % l->slots; y_choose(lands); y_cut = -1; y_blocked = y_erased = 0; return lands;
+}
+/* one power-on: 0 BlueRetro, 1 our program */
+static int y_on(int lands) { for (int n = 0; n < 4; n++) { int b = y_boot(); if (b != lands) return 0; if (dg_start(&yo, Y->slot[b], &in) != DG_GO_BLUERETRO) return 1; } return 2; }
+/* everything but the two start entries */
+static int y_else(const uint8_t *was) { for (uint32_t a = 0; a < sizeof F; a++) if (F[a] != was[a] && !(a >= Y->od && a < Y->od + 0x2000)) return 1; return 0; }
+static void t_layouts(void)
+{
+    uint8_t d[16]; for (int i = 0; i < 95; i++) if (T13[32 * i] == 0xEB) { dg_md5(T13, 32 * i, d); OK(!memcmp(d, T13 + 32 * i + 16, 16), "the sum of BlueRetro's own table"); i = 95; } else OK(i < 20, "no sum");
+    for (unsigned k = 0; k < sizeof all / sizeof *all; k++) {
+        const layout *l = &all[k]; volatile int lands = y_fresh(l); int back = 0; memcpy(S0, F, sizeof F);
+        for (int p = 1; p <= 4; p++) { int r = y_on(lands); back += r == 0 || (p == 1 && r == 1); }        /* the first start may be ours */
+        printf("  %-52s %s\n", l->what, back == 4 ? "BlueRetro is back" : "STAYS WITH US");
+        OK((back == 4) == l->can, "%s: back %d, expected %d", l->what, back, l->can); OK(!y_else(S0), "%s: something else changed", l->what); OK(!y_blocked, "%s: %d writes where none may be", l->what, y_blocked);
+        for (volatile int st = -1; st <= 2; st++) {      /* the entry's state as anybody may have left it; VALID (2) takes no mark, only an erase */
+            memcpy(F, S0, sizeof F); int a = y_act(); uint32_t at = l->od + a * 0x1000; p32(at + 24, st); memcpy(S1, F, sizeof F); y_n = 0; y_on(lands); int n = y_n;
+            for (volatile int c = 0; c < n; c++) for (y_how = 0; y_how < 4; y_how++) {
+                memcpy(F, S1, sizeof F); y_n = 0; y_cut = c; if (!setjmp(power)) y_on(lands); y_cut = -1; y_on(lands);
+                OK(y_on(lands) == 0 && y_on(lands) == 0, "%s: state %d, cut at %d how %d: BlueRetro isn't back", l->what, st, c, y_how); OK(!y_else(S1), "%s: cut: something else changed", l->what);
+            }
+        }
+    }
+    /* outside the usual range: no erase when there is anything else in that sector */
+    for (int other = 0; other < 2; other++) { int lands = y_fresh(&all[7]); uint32_t at = Y->od + y_act() * 0x1000; p32(at + 24, 2); if (other) F[at + 0x800] = 0x12; memcpy(S0, F, sizeof F); int r = y_on(lands);
+        if (other) OK(r == 1 && in.why == DG_WRITE_ERROR && !y_erased && !memcmp(S0, F, sizeof F), "a sector with something else in it: r %d why %d erased %d", r, in.why, y_erased); else OK(y_on(lands) == 0 && y_erased == 1, "a sector with only the entry may be erased"); }
+    /* an entry that is not the one that started us: nothing is written */
+    for (int how = 0; how < 3; how++) { int lands = y_fresh(&all[15]); uint32_t at = Y->od + y_act() * 0x1000; if (how == 0) p32(at + 28, 1); if (how == 1) { p32(at, 2); p32(at + 28, crc(2)); } if (how == 2) F[Y->table + 5] ^= 1; (void)lands; memcpy(S0, F, sizeof F);
+        dg_go g = dg_start(&yo, Y->slot[0], &in); OK(g == DG_GO_DOOR && !memcmp(S0, F, sizeof F), "not our entry (%d): go %d, %s", how, g, memcmp(S0, F, sizeof F) ? "WRITTEN" : "nothing written"); }
+    /* two sound tables: the one whose entry started us; when both fit, nothing and it is said */
+    for (int both = 0; both < 2; both++) {
+        y_fresh(&all[15]); layout two = all[15]; two.od = 0x3E0000; y_table(0xC000, &two); memset(F + two.od, 0xFF, 0x2000); p32(two.od, both ? 1 : 2); p32(two.od + 28, crc(both ? 1 : 2)); memcpy(S0, F, sizeof F);
+        dg_go g = dg_start(&yo, Y->slot[0], &in);
+        if (both) OK(g == DG_GO_DOOR && in.why == DG_TABLES_TWO && !memcmp(S0, F, sizeof F), "two that fit: go %d why %d", g, in.why); else OK(g == DG_GO_BLUERETRO && !y_else(S0) && y_act() < 0, "the one that fits: go %d why %d", g, in.why);
+    }
+}
 /* BlueRetro's own programs as released: each must pass as something to go back to, and must not pass when damaged */
 static void t_real(int n, char **v)
 {
@@ -345,7 +432,7 @@ int main(int c, char **v)
 {
     for (int i = 0; i < 2; i++) { FILE *f = c > 2 ? fopen(v[i + 1], "rb") : 0; if (!f || fread(i ? T12 : T13, 1, 0xC00, f) != 0xC00) { puts("no table"); return 2; } fclose(f); }
     struct { const char *n; void (*f)(void); } t[] = { { "first start", t_first }, { "short path", t_short }, { "foreign", t_foreign }, { "keep", t_keep }, { "keep refused", t_keep_refused }, { "back", t_back }, { "old label", t_old_label }, { "starts", t_starts },
-        { "ask", t_ask }, { "long", t_long }, { "refuse", t_refuse }, { "no loop", t_no_loop }, { "valid state", t_valid_state }, { "image", t_image }, { "gate", t_gate } };
+        { "ask", t_ask }, { "long", t_long }, { "refuse", t_refuse }, { "no loop", t_no_loop }, { "valid state", t_valid_state }, { "image", t_image }, { "gate", t_gate }, { "layouts", t_layouts } };
     for (unsigned i = 0; i < sizeof t / sizeof *t; i++) { int a = fails; t[i].f(); printf("%-14s %s\n", t[i].n, fails == a ? "ok" : "FAILED"); }
     t_real(c - 3, v + 3);
     OK(!outside, "%d accesses outside our own places", outside);

@@ -39,8 +39,9 @@ twobuild|twobefore) mkdir -p $W/fw $W/t /o/two; cp -r /t/components /t/testone /
 starts) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; w=$1; shift; if [ $w = user ]; then cp /o/rh/door-test.bin /o/rh/one-test.bin img/; I=/tmp/img; else I=/o; fi; ZIPS=/z IMG=$I KEYS=$W/keys python3 -u /t/test/one/starts.py $w "$@";;
 rev) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o python3 -u /t/test/qemu/rev.py "$@";;
 two) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o KEYS=$W/keys python3 -u /t/test/one/two.py;;
+satback) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; ZIPS=/z IMG=/o KEYS=$W/keys python3 -u /t/test/one/satback.py "$@";;
 one) cd /tmp; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/rehearse/one.py;;
-fullfw) for w in ${1:-rh one}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /t/components /t/rehearse $W/fw/; cp -r /src/fit/firmware/. $D/; mkdir -p $D/managed_components; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D      # the full firmware from its public source, with the component
+fullfw) for w in ${1:-${FULLS:-rh one}}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /t/components /t/rehearse $W/fw/; cp -r /src/fit/firmware/. $D/; mkdir -p $D/managed_components; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D      # the full firmware from its public source, with the component
     python3 /src/fit/image/mkcfg.py /src/saturnet/upstream/saturnet_071/red.h main/net/aw_mchip_cfg.h; cp /src/door-test/home020/firmware/main/net/aw_self_keys.h main/net/; echo 0.1.2 > version.txt
     x=""; [ $w = rh ] && x="rehearse $W/fw/rehearse/rh_app"; python3 /t/test/one/full.py $D $W/fw/components $x || exit 1
     idf.py -B build -D SDKCONFIG=build/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > cfg.log 2>&1 || { tail -30 cfg.log; exit 1; }
@@ -48,12 +49,19 @@ fullfw) for w in ${1:-rh one}; do D=$W/full-$w; mkdir -p $D $W/fw /o/rh; cp -r /
     cp build/aether-wifi-adapter*.bin /o/rh/full-$w.bin; cp build/aether-wifi-adapter*.elf /o/rh/full-$w.elf; ls -l /o/rh/full-$w.bin
     # the calls the component has to get do get there
     xtensa-esp32-elf-objdump -d /o/rh/full-$w.elf > /tmp/full.dis; for f in aw_ota_confirm aw_ota_on_trial nvs_flash_init nvs_flash_erase httpd_start; do n=$(grep -c "call[x0-9]*.*<__wrap_$f>" /tmp/full.dis); m=$(grep "call[x0-9]*.*<$f>" /tmp/full.dis | wc -l); echo "$f: $n calls to the component, $m past it"; [ $n -gt 0 ] || exit 1; done
+    # built without the component's header aw_upd.c has no way back to BlueRetro and says nothing about it
+    for f in aedoor_here aedoor_back_check aedoor_back_state aedoor_back; do n=$(grep -c "call[x0-9]*.*<$f>" /tmp/full.dis); echo "$f: $n calls"; [ $n -gt 0 ] || { [ $w = rh ] && [ $f != aedoor_here ]; } || exit 1; done
     # what the build really used: every mDNS query that waits holds 1.7 KB
     echo "full-$w: $(grep MDNS_ACTION_QUEUE_LEN build/sdkconfig)"; grep -q "^CONFIG_MDNS_ACTION_QUEUE_LEN=8$" build/sdkconfig || exit 1
     idf.py -B build size 2>/dev/null | sed -n '/Memory Type/,$p'; done;;
-quiet) export AE_QUIET=/t/test/quiet; for w in rh one; do cd $W/full-$w      # after fullfw: the same source once more for the emulator, with a WiFi driver that does nothing. Never for an adapter
+quiet) export AE_QUIET=/t/test/quiet; for w in ${FULLS:-rh one}; do cd $W/full-$w      # after fullfw: the same source once more for the emulator, with a WiFi driver that does nothing. Never for an adapter
     idf.py -B quiet -D SDKCONFIG=quiet/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > quiet.log 2>&1 || { tail -30 quiet.log; exit 1; }
     ninja -C quiet -j4 app > quiet.log 2>&1 || { grep -B2 -A12 "error\|undefined" quiet.log | head -50; exit 1; }; mkdir -p /o/quiet; cp quiet/aether-wifi-adapter*.bin /o/quiet/$w.bin; cp quiet/aether-wifi-adapter*.elf /o/quiet/$w.elf; ls -l /o/quiet/$w.bin; done;;
+quietnet) export AE_QUIET=/t/test/quiet QUIET_NET=1; cd $W/full-rh; mkdir -p quietnet /o/quiet; printf 'CONFIG_ETH_USE_OPENETH=y\n' > quietnet.defaults      # as quiet, and the emulator's network card is the home network
+    idf.py -B quietnet -D SDKCONFIG=quietnet/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas;quietnet.defaults" reconfigure > quietnet.log 2>&1 || { tail -30 quietnet.log; exit 1; }
+    ninja -C quietnet -j3 app > quietnet.log 2>&1 || { grep -B2 -A12 "error\|undefined\|overflow" quietnet.log | head -50; tail -3 quietnet.log; exit 1; }; cp quietnet/aether-wifi-adapter-one.bin /o/quiet/rh-net.bin; ls -l /o/quiet/rh-net.bin;;
+passkeys) [ -d $W/keys ] || cp -r /was/bledoor/keys $W/keys; ls $W/keys/h;;      # the test's own keys, as the other tests have them
+pass) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; if [ "$1" = failed ]; then cp /o/thedoor-test.bin img/door-test.bin; cp /o/one-test.bin img/; else cp /o/rh/door-test.bin /o/rh/one-test.bin img/; fi; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/rehearse/pass.py "$@";;
 home) D=/work/meas; mkdir -p $D/managed_components /o/rh; cp -r /src/door-test/home020/firmware/. $D/; cp -r /src/fit/mdns $D/managed_components/espressif__mdns; cd $D       # 0.2.0 as released: the same folder and the same build times as then, so that the bytes can be the same
     idf.py -B build -D SDKCONFIG=build/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.meas" reconfigure > cfg.log 2>&1 || { tail -30 cfg.log; exit 1; }
     SOURCE_DATE_EPOCH=1798358036 ninja -C build -j4 bootloader > ninja0.log 2>&1 && SOURCE_DATE_EPOCH=1798689507 ninja -C build -j4 all > ninja.log 2>&1 || { tail -40 ninja0.log ninja.log; exit 1; }
@@ -68,11 +76,13 @@ c = next(x["command"] for x in json.load(open("'$W'/b/DOOR/compile_commands.json
     xtensa-esp32-elf-gcc -mlongcalls -nostdlib -nostartfiles -Wl,-T,/t/rehearse/chooser/ch.ld -Wl,-T,$rom/esp32.rom.ld -Wl,-T,$rom/esp32.rom.api.ld -Wl,-T,$rom/esp32.rom.libgcc.ld -Wl,-T,$rom/esp32.rom.libc-funcs.ld -Wl,-T,$IDF_PATH/components/soc/esp32/ld/esp32.peripherals.ld -o $t.elf $t-*.o -lgcc 2>&1 | head -20; [ -f $t.elf ] || exit 1
     python3 -I /t/rehearse/image.py $t.elf /o/br-rehearse$([ $t = test ] && echo -test).bin /o/one-test.bin /o/rh/chooser-$t.bin; cp $t.elf /o/rh/chooser-$t.elf; done;;
 doordiag) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; cp /o/thedoor-test.bin img/door-test.bin; cp /o/one-test.bin img/; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/door/diag.py "$@";;
+wrong) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; cp /o/rh/door-test.bin /o/rh/one-test.bin img/; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/rehearse/wrong.py "$@";;
 rh) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; cp /o/rh/door-test.bin img/door-test.bin; cp /o/rh/one-test.bin img/; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/rehearse/rh.py "$@";;
 oldbr) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; cp /o/thedoor-test.bin img/door-test.bin; cp /o/one-test.bin img/; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/door/oldbr.py "$@";;
 over) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; cp /o/thedoor-test.bin img/door-test.bin; cp /o/one-test.bin img/; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/door/over.py "$@";;
 keep) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; cp /o/thedoor-test.bin img/door-test.bin; cp /o/one-test.bin img/; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/door/keep.py "$@";;
 door) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; cp /o/thedoor-test.bin img/door-test.bin; cp /o/one-test.bin img/; ZIPS=/z IMG=/tmp/img KEYS=$W/keys python3 -u /t/test/door/drive.py "$@";;
+odddoor) cd /tmp; python3 /t/test/qemu/efuse.py > /dev/null; mkdir -p img; cp /o/thedoor-test.bin img/door-test.bin; ZIPS=/z IMG=/tmp/img python3 -u /t/test/qemu/run.py odd "$@";;      # the real first program on the unusual layouts
 closure) python3 /t/test/closure.py /o/door-test.elf;;
 *) cd /tmp; python3 /t/test/qemu/efuse.py; ZIPS=/z IMG=/o python3 -u /t/test/qemu/run.py $what "$@";;
 esac

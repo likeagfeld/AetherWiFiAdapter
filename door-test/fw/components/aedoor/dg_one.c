@@ -10,6 +10,7 @@
 #include "esp_cache.h"
 #include "esp_flash.h"
 #include "esp_http_server.h"
+#include "esp_image_format.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_private/esp_mmu_map_private.h"
@@ -135,6 +136,34 @@ esp_err_t __wrap_httpd_start(httpd_handle_t *h, const httpd_config_t *c)
     if (e == ESP_OK) httpd_register_uri_handler(*h, &u);
     if (e == ESP_OK && !page_us) page_us = esp_timer_get_time();
     return e;
+}
+
+/* ---- the Saturn's own way back: the original is checked as a whole before anything is written */
+static volatile uint8_t back_is;
+static int whole(const dg_ops *f) { dg_image m; return dg_image_check(f, DG_FACTORY, DG_FACTORY_END, NULL, &m); }
+static void back_task(void *a)
+{
+    const esp_partition_pos_t at = { .offset = DG_FACTORY, .size = DG_FACTORY_END - DG_FACTORY }; esp_image_metadata_t *m = calloc(1, sizeof(*m));
+    int good = m && !with_buffer(whole) && esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &at, m) == ESP_OK && m->image.hash_appended == 1;
+
+    (void)a; free(m); back_is = good ? AEDOOR_BACK_READY : AEDOOR_BACK_BAD;
+    vTaskDelete(NULL);
+}
+int aedoor_back_state(void) { return back_is; }
+int aedoor_back_check(void)
+{
+    if (!aedoor_here()) return 1;
+    if (back_is == AEDOOR_BACK_CHECKING || back_is == AEDOOR_BACK_READY) return 0;
+    back_is = AEDOOR_BACK_CHECKING;
+    if (xTaskCreatePinnedToCore(back_task, "back", 4096, NULL, 1, NULL, 0) == pdPASS) return 0;
+    back_is = AEDOOR_BACK_BAD;
+    return 1;
+}
+int aedoor_back(void)
+{
+    if (!aedoor_here() || back_is != AEDOOR_BACK_READY || aw_upload_hold() || with_buffer(dg_back)) return 1;
+    nvs_flash_deinit_partition("nvs"); (void)esp_flash_erase_region(NULL, DG_NVS, DG_COUNT - DG_NVS);       /* the WiFi, as the Door does it on its way back */
+    return 0;
 }
 
 int aedoor_button(int down, int online)

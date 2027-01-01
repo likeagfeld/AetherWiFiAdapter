@@ -51,12 +51,15 @@ typedef struct {                /* each returns 0 when done */
 
 typedef enum { DG_GO_BLUERETRO, DG_GO_DOOR, DG_GO_FULL } dg_go;   /* BLUERETRO: restart, the bootloader picks it */
 typedef enum { DG_OK, DG_TABLE_ODD, DG_SLOT_ODD, DG_NOT_FACTORY, DG_NO_ENTRY, DG_FAILED_STARTS, DG_ASKED, DG_NO_FULL,
-               DG_WRITE_ERROR, DG_GAVE_UP } dg_why;
+               DG_WRITE_ERROR, DG_GAVE_UP, DG_TABLES_TWO } dg_why;
 typedef struct { dg_why why; int once; int starts; } dg_info;     /* once: BlueRetro returns at the next power-on */
 
 typedef struct { uint32_t at, to, n; } dg_seg;
 typedef struct { uint32_t entry; int nram; dg_seg ram[16], drom, irom; uint32_t end; } dg_image;
 
+#define DG_FAR_NONE 0xFFFFFFFFu
+extern uint32_t dg_far;             /* dg_start: the sector of the one start entry that started us, when it isn't where BlueRetro's table has it: its state may be
+                                       written and, with nothing else in the sector, the sector erased, wherever it lies */
 dg_go dg_start(const dg_ops *f, uint32_t own, dg_info *info);
 int dg_image_check(const dg_ops *f, uint32_t at, uint32_t limit, const char *name, dg_image *out);
 int dg_keep(const dg_ops *f);       /* from now on the Door starts at power-on */

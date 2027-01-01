@@ -6,11 +6,11 @@ import re, subprocess, sys
 elf = sys.argv[1]; T = "xtensa-esp32-elf-"
 run = lambda *a: subprocess.run(a, stdout=subprocess.PIPE, check=True, text=True).stdout
 syms = sorted((int(a, 16), n) for a, k, n in re.findall(r"^([0-9a-f]{8}) (\w) (\S+)$", run(T + "nm", elf), re.M))
-addr = {n: a for a, n in syms}
-body, name = {}, None
+addr = {n: a for a, n in syms}        # for names that are there once; two files may have a static function of the same name, so the walk goes by address
+body, code, name = {}, {}, None
 for l in run(T + "objdump", "-d", elf).splitlines():
     m = re.match(r"^([0-9a-f]{8}) <(.+)>:$", l)
-    if m: name = m[2]; body[name] = []
+    if m: name = m[2]; code[int(m[1], 16)] = body[name] = []
     elif name: body[name].append(l)
 words = {}
 for l in run(T + "objdump", "-s", elf).splitlines():
@@ -20,23 +20,24 @@ for l in run(T + "objdump", "-s", elf).splitlines():
         for i in range(0, len(b) - 3, 4): words[int(m[1], 16) + i] = int.from_bytes(b[i:i + 4], "little")
 at = {}
 for a, n in syms:
-    if n in body: at.setdefault(a, n)
+    if a in code: at.setdefault(a, n)
 flash = lambda a: 0x3F400000 <= a < 0x3F800000 or 0x400D0000 <= a < 0x40400000
-STOP = {"call_start_cpu0"}; bad, seen, todo = [], set(), ["dg_entry", "rom_rd", "rom_wr", "rom_er"]     # the last three are called through a table
+STOP = {"call_start_cpu0"}; bad, seen, todo = [], set(), [addr[n] for n in ("dg_entry", "rom_rd", "rom_wr", "rom_er")]     # the last three are called through a table
 while todo:
-    f = todo.pop()
-    if f in seen or f in STOP: continue
-    seen.add(f)
-    if flash(addr[f]): bad.append(f"{f} itself lies in flash"); continue
-    for l in body[f]:
+    here = todo.pop(); f = at.get(here, hex(here))
+    if here in seen or f in STOP: continue
+    seen.add(here)
+    if flash(here): bad.append(f"{f} itself lies in flash"); continue
+    for l in code[here]:
         for h in re.findall(r"\b(?:call\d+|j|l32r)\s.*?\b([0-9a-f]{8})\b", l):
             a = int(h, 16); v = words.get(a) if "l32r" in l else a
             if v is None: bad.append(f"{f}: constant at {h} not found"); continue
             if v in at and at[v] in STOP: continue
             if v == 0x3F680000 - 0x1D0000: continue     # WINDOW_AT - DG_FULL: a difference, not an address
+            if v == 0x400D0000 and f == "dg_image_check": continue     # a limit it compares with, see its source: nothing is read or called there
             if flash(v): bad.append(f"{f} uses {v:08x}: {l.strip()}")
-            elif v in at and at[v] != f: todo.append(at[v])
-print("reached with the cache off:", " ".join(sorted(seen)))
+            elif v in at and v != here: todo.append(v)
+print("reached with the cache off:", " ".join(sorted(at[a] for a in seen)))
 for l in body["stub"]:
     if re.search(r"\b(call\d+|l32r)\b", l) and "callx" not in l: bad.append("the last step needs something outside itself: " + l.strip())
 if not 0 < addr["stub_end"] - addr["stub"] < 1024: bad.append("the last step has no end")

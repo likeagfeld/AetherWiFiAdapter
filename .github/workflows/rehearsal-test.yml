@@ -1,0 +1,284 @@
+# The rehearsal's files, built and tested from the one commit they come from, whatever is changed beside them: every job checks out that commit
+name: rehearsal tests
+on:
+  push:
+    branches: [test-ble]
+permissions:
+  contents: read
+# a new push ends the run before it (its last job still deletes what it built)
+concurrency:
+  group: rehearsal-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: "build: Door, chooser, BlueRetro, stand-ins"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 777e135bcefff0893211288af4c95a5bfccb85b6
+      - name: Room for the build containers
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/ccache
+          key: ccache-a-${{ github.run_id }}
+          restore-keys: ccache-a-
+      - name: BlueRetro for the rehearsal
+        run: bash door-test/run.sh blueretro
+      - name: Our programs
+        run: bash door-test/run.sh build build doorbuild rbuild chooser
+      - name: Sizes and hashes
+        run: |
+          bash door-test/run.sh pack
+          cd ~/door/out && sha256sum -c - <<'EOF'
+          8f7d8efc616e61a26388c634267a974c3ea06b9238a7080a3589adafda606243  rh/chooser-real.bin
+          3deb4abbe4b28e1761b6bdd3c5801fa54d199be4b59c0ef13f01751aa0a5476e  rh/door-real.bin
+          EOF
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/door/ccache
+          key: ccache-a-${{ github.run_id }}
+      # for the jobs of this run only; the last job deletes it
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/door/out
+          key: built-${{ github.run_id }}-a
+  home:
+    name: "build: 0.2.0 as released"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 777e135bcefff0893211288af4c95a5bfccb85b6
+      - name: Room for the build containers
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/ccache
+          key: ccache-b-${{ github.run_id }}
+          restore-keys: ccache-b-
+      - name: 0.2.0 as released
+        run: bash door-test/run.sh build home
+      - name: Sizes and hashes
+        run: bash door-test/run.sh pack
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/door/ccache
+          key: ccache-b-${{ github.run_id }}
+      - name: Into a folder of its own
+        run: mv ~/door/out/rh ~/door/firmware
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/door/firmware
+          key: built-${{ github.run_id }}-b
+  full:
+    name: "build: full firmware with the component"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 777e135bcefff0893211288af4c95a5bfccb85b6
+      - name: Room for the build containers
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/ccache
+          key: ccache-c-${{ github.run_id }}
+          restore-keys: ccache-c-
+      - name: The full firmware
+        run: bash door-test/run.sh build fullfw quiet
+      - name: Sizes and hashes
+        run: |
+          bash door-test/run.sh pack
+          cd ~/door/out && sha256sum -c - <<'EOF'
+          f64804acc8d3d7e231aa23410500e42ca23110402d2cd45d864d8962c7d692f1  rh/full-rh.bin
+          EOF
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/door/ccache
+          key: ccache-c-${{ github.run_id }}
+      - name: Into a folder of its own
+        run: mv ~/door/out/rh ~/door/full
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/door/full
+          key: built-${{ github.run_id }}-c
+      # the same with a WiFi driver that does nothing, for the emulator only
+      - name: Into a folder of its own
+        run: mkdir -p ~/door/out/quiet && mv ~/door/out/quiet ~/door/quiet
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/door/quiet
+          key: built-${{ github.run_id }}-e
+  rehearsal:
+    name: "${{ matrix.test }}"
+    needs: [build, home]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - "host"
+          - "rh home"
+          - "rh times"
+          - "rh crash"
+          - "rh states"
+          - "rh session"
+          - "rh install"
+          - "rh life"
+          - "rh ota"
+          - "rh cuts:0:0-2 cuts:0:3-5 cuts:0:6-8 cuts:0:9-11"
+          - "rh cuts:1:0-2 cuts:1:3-5 cuts:1:6-8 cuts:1:9-11"
+          - "rh cuts:2:0-2 cuts:2:3-5 cuts:2:6-8 cuts:2:9-11"
+          - "rh cuts:3:0-2 cuts:3:3-5 cuts:3:6-8 cuts:3:9-11"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 777e135bcefff0893211288af4c95a5bfccb85b6
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/out
+          key: built-${{ github.run_id }}-a
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/firmware
+          key: built-${{ github.run_id }}-b
+          fail-on-cache-miss: true
+      - name: BlueRetro's releases
+        run: bash door-test/run.sh get
+      - name: Get ESP-IDF
+        run: docker pull -q "$(cat door-test/idf.txt)"
+      - name: Test
+        run: bash door-test/run.sh test ${{ matrix.test }}
+  real:
+    name: "${{ matrix.test }}"
+    needs: [build, home, full]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - "rh real"
+          - "rh window"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 777e135bcefff0893211288af4c95a5bfccb85b6
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/out
+          key: built-${{ github.run_id }}-a
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/firmware
+          key: built-${{ github.run_id }}-b
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/full
+          key: built-${{ github.run_id }}-c
+          fail-on-cache-miss: true
+      - name: BlueRetro's releases
+        run: bash door-test/run.sh get
+      - name: Get ESP-IDF
+        run: docker pull -q "$(cat door-test/idf.txt)"
+      - name: Do the files belong together
+        run: python3 -I door-test/fw/test/which.py user ~/door/out/rh/door-real.bin ~/door/full/full-rh.bin
+      - name: Test
+        run: bash door-test/run.sh test ${{ matrix.test }}
+  starts:
+    name: "starts ${{ matrix.who }}"
+    # when a start of the full firmware counts as good: the stand-in
+    needs: [build, home]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # before: the component as it was. Green only when exactly the checks fail that have to
+        who: ["user short", "user loop call", "user before"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 777e135bcefff0893211288af4c95a5bfccb85b6
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/ccache
+          key: ccache-d-${{ github.run_id }}
+          restore-keys: ccache-d-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/out
+          key: built-${{ github.run_id }}-a
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/firmware
+          key: built-${{ github.run_id }}-b
+          fail-on-cache-miss: true
+      - name: BlueRetro's releases
+        run: bash door-test/run.sh get
+      - name: Build the stand-in
+        run: bash door-test/run.sh build ${{ contains(matrix.who, 'before') && 'twobefore' || 'twobuild' }} && docker kill door && sleep 3
+      - name: Test
+        run: bash door-test/run.sh test starts ${{ matrix.who }}
+  quiet:
+    name: "real full firmware: ${{ matrix.who }}"
+    # the same with the real full firmware; only the WiFi driver answers without a radio
+    needs: [build, home, full]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # alone: one start at a time, for the times
+        who: ["user real", "user alone"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 777e135bcefff0893211288af4c95a5bfccb85b6
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/out
+          key: built-${{ github.run_id }}-a
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/firmware
+          key: built-${{ github.run_id }}-b
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/door/quiet
+          key: built-${{ github.run_id }}-e
+          fail-on-cache-miss: true
+      - name: Get ESP-IDF
+        run: mv ~/door/quiet ~/door/out/quiet && docker pull -q "$(cat door-test/idf.txt)"
+      - name: BlueRetro's releases
+        run: bash door-test/run.sh get
+      - name: Test
+        run: bash door-test/run.sh test starts ${{ matrix.who }}
+  clean:
+    name: "delete the built files"
+    needs: [build, home, full, rehearsal, real, starts, quiet]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: built-${{ github.run_id }}-
+        run: |
+          list() { gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY" --jq '.actions_caches[].id'; }
+          for id in $(list); do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"; done
+          left=$(list) && [ -z "$left" ] && echo "none left"
